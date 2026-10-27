@@ -60,14 +60,14 @@ prebuilt binaries yet; clone this repository and [build it yourself](#build).
 - **[tests/](tests/README.md)** - the Wire Tests that prove the scenario and
   the Failure Modes, from outside the example, over BACnet/IP.
 
-> **Versions:** this document describes **example v1.2.0**, built and
+> **Versions:** this document describes **example v1.3.0**, built and
 > verified against the **CAS BACnet Stack** (`submodules/cas-bacnet-stack` @
-> `64b2cfac5`, reporting **6.0.23**), at **Protocol_Revision 30**, with the
-> vendored `common/` helper at **v3.4.0** and `wiretest/` at **v0.7.0**.
+> `69b6249f`, reporting **6.0.23**), at **Protocol_Revision 30**, with the
+> vendored `common/` helper at **v3.5.0** and `wiretest/` at **v0.7.0**.
 > Running the example prints the first three - if what it prints disagrees
 > with this line, trust the program and check `CHANGELOG.md`.
 
-> **Known gaps at stack `6.x` @ `64b2cfac5`** (details in [TODO.md](TODO.md)):
+> **Known gaps at stack `6.x` @ `69b6249f`** (details in [TODO.md](TODO.md)):
 >
 > - **Zone_Members is always empty.** Azure rolls up Amber, but the customer
 >   interface has no way to list Amber in `Zone_Members`
@@ -86,7 +86,7 @@ adds the two life-safety object types and the life-safety operations.
 
 ```
 Device 389007  "Chipkin Example B-LSC"   (Vendor 389 - Chipkin Automation Systems)
-    ├── Analog Input  1       "Bronze"      read-only sensor (REAL, deg C); COV-subscribable
+    ├── Analog Input  1       "Bronze"      sensor (REAL, deg C); COV-subscribable; Out_Of_Service writable
     ├── Binary Input  1       "Emerald"     read-only sensor (active/inactive)
     ├── Multi-State Input 1   "Hot Pink"    read-only sensor (state 1..3)
     ├── Analog Output 1       "Chartreuse"  writable, commandable (REAL)
@@ -130,7 +130,7 @@ AE-ACK-B, AE-INFO-B, DM-DDB-A,B, DM-DOB-B and DM-DCC-B. The rows marked
 |---------|-------|
 | ReadProperty / ReadPropertyMultiple | Responds to property reads (DS-RP-B / DS-RPM-B). |
 | WriteProperty / WritePropertyMultiple | Accepts writes to the commandable outputs and to Amber's/Azure's `Mode` (DS-WP-B / DS-WPM-B). `Present_Value` of Amber/Azure is read-only (Table 12-18): `write-access-denied`. |
-| SubscribeCOV | Bronze's and Amber's `Present_Value` are subscribable (DS-COV-B). |
+| SubscribeCOV | Bronze's and Amber's `Present_Value` are subscribable (DS-COV-B); Bronze's `COV_Increment` is 1.0. A client can drive Bronze's value: write `Out_Of_Service` TRUE, then `Present_Value`. |
 | ConfirmedEventNotification | Sent to Device 389107 when Amber/Azure change event state (AE-LS-B), retried up to `Number_Of_APDU_Retries` (3) times. |
 | LifeSafetyOperation | Silence / unsilence (audible, visual, both) and reset (AE-LS-B). Compiled in by `CMakeLists.txt` - see [Build](#build). |
 | AcknowledgeAlarm | Accepts an operator acknowledgement; the stack sends the `ACK_NOTIFICATION` (AE-ACK-B). |
@@ -272,9 +272,9 @@ advertise a service it cannot execute.
 Expected output (captured from a real build, here with `--port 48065`):
 
 ```
-BACnet B-LSC (Life Safety Controller) Example - C++ v1.2.0
+BACnet B-LSC (Life Safety Controller) Example - C++ v1.3.0
 CAS BACnet Stack version: 6.0.23.0
-Common helper (common/) version: 3.4.0
+Common helper (common/) version: 3.5.0
 FYI: Listening for BACnet/IP on UDP port 48065 (Network Port 1).
 TX 21 bytes to 192.168.3.255:48065 (broadcast) (Network Port 1) - Unconfirmed: I-Am
 TX 8 bytes to 192.168.3.255:48065 (broadcast) (Network Port 1) - Unconfirmed: Who-Is
@@ -307,6 +307,8 @@ firewall. To use a different port, pass `--port` (see below).
 |--------|---------|---------|
 | `--port <n>` | `47808` | UDP port to listen on (BACnet/IP). |
 | `--deviceID <n>` | `389007` | The device's BACnet instance number (BACnet requires this to be configurable). |
+| `--deviceName <text>` | `Chipkin Example B-LSC` | The Device object's `Object_Name`, 1..255 bytes, no control characters. It must be unique across the BACnet internetwork, so give every unit its own (BACnet requires it to be configurable, like the instance). An invalid value prints a warning and keeps the default. |
+| `--xml` | off | Print every received and sent BACnet message as an indented XML block instead of a one-line summary (very verbose; for protocol debugging). |
 | `--help`, `-h` | - | Show usage and exit. |
 | `--version` | - | Print the example, stack, and `common/` helper versions, then exit. |
 
@@ -381,8 +383,11 @@ proves is removed - every one was mutation-verified (see `CHANGELOG.md`).
 
 | Script | What it proves |
 |--------|----------------|
-| `discovery_test.py` | Who-Is, `Object_List`, and a ReadProperty of every property every object lists. |
+| `discovery_test.py` | Who-Is, `Object_List`, a ReadProperty of every property every object lists, `Database_Revision` (11), and a SubscribeCOV with an 8-hour lifetime. |
+| `configuration_test.py` | The command line: `--deviceID` and `--deviceName` configure the Device's instance and Object_Name (Who-Is, ReadProperty, Who-Has; a WriteProperty of the name is refused; the name's limits), and `--help` lists exactly the options the example reads. |
 | `life_safety_test.py` | The scenario: smoke -> latched alarm -> ConfirmedEventNotifications to Device 389107 (and not to a stranger) -> GetEventInformation -> RESET refused while the smoke is there -> SILENCE -> AcknowledgeAlarm + ACK_NOTIFICATION -> smoke clears, the latch holds -> RESET -> return to normal. Failure Modes: reset refused (twice), an unacknowledged alarm stays listed. Reports Zone_Members as a `[KNOWN GAP]`. |
+| `recipient_list_test.py` | Notification Class 1's `Recipient_List` is writable: a written list reads back unchanged and still delivers the alarm. |
+| `out_of_service_test.py` | Analog Input 1's `Out_Of_Service` is writable: `Present_Value` is refused until it is TRUE, then accepted and read back; FALSE returns the sensor reading. |
 | `fault_test.py` | Failure Mode: a detector fault -> Reliability `MULTI_STATE_FAULT`, `FAULT` flag and event state, to-fault notification; `RESET_FAULT` refused; repaired -> return to normal. |
 
 ```bash

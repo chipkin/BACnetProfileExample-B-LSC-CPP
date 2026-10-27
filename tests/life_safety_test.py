@@ -3,7 +3,7 @@
 # Public-domain example code (CC0) - see ../LICENSE.
 """B-LSC Wire Test - a smoke detector goes to alarm; the operator silences, acknowledges and resets it.
 
-    python3 tests/life_safety_test.py [--exe build/BACnetExampleBLSC] [--port 47821]
+    python3 tests/life_safety_test.py [--exe build/BACnetExampleBLSC] [--port 47835]
 
 The Profile Function (135-2024 L.5.2): "A B-LSC device performs life safety alarm detection
 and control. It supports life safety objects." - "Generation of alarm / event notifications,

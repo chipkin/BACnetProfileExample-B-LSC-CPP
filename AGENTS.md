@@ -41,8 +41,8 @@ This repository is self-contained:
   branch.
 - `TODO.md` - what B-LSC requires that this example cannot yet do, and why.
   Keep it honest and current.
-- `tests/` + `wiretest/` - the Wire Tests (discovery, `life_safety_test.py`,
-  `fault_test.py`) and the series' shared harness (vendored at 0.7.0; change it
+- `tests/` + `wiretest/` - the Wire Tests (discovery, `configuration_test.py`,
+  `life_safety_test.py`, `fault_test.py`, `recipient_list_test.py`, `out_of_service_test.py`) and the series' shared harness (vendored at 0.7.0; change it
   only as the series does, in every example). Every check must fail when
   its feature is removed: mutation-verify any change (tests/README.md).
 - `submodules/cas-bacnet-stack/` - the **CAS BACnet Stack** as a git submodule
@@ -74,8 +74,8 @@ and must be able to build it with the two commands above.
 ## Run
 
 ```bash
-./build/BACnetExampleBLSC [--port 47808] [--deviceID 389007]   # Linux/macOS
-.\build\Release\BACnetExampleBLSC.exe [--port 47808] [--deviceID 389007]   # Windows
+./build/BACnetExampleBLSC [--port 47808] [--deviceID 389007] [--deviceName "Chipkin Example B-LSC"]   # Linux/macOS
+.\build\Release\BACnetExampleBLSC.exe [--port 47808] [--deviceID 389007] [--deviceName "Chipkin Example B-LSC"]   # Windows
 ```
 
 Interactive keys while running: `h` help, `q` quit, up/down nudge Analog Input 1

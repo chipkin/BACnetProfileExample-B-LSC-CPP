@@ -19,7 +19,7 @@ python3 tests/run_wire_tests.py --exe build/BACnetExampleBLSC
 
 On Windows, `--exe build\Release\BACnetExampleBLSC.exe`. It ends with
 `ALL WIRE TESTS PASSED` (exit 0) or the scripts that failed. `--port` (default
-47821) is the UDP port the test starts the example on; the test control channel
+47835) is the UDP port the test starts the example on; the test control channel
 uses `--port` + 1. It takes about 45 seconds. CI (`.github/workflows/release.yml`)
 runs it on Linux after the smoke test.
 
@@ -55,6 +55,8 @@ WriteProperty of `Present_Value` is refused.
 | `discovery_test.py` | Every listed property reads (unchanged from 1.1.0). |
 | `life_safety_test.py` | The scenario and two Failure Modes. |
 | `fault_test.py` | The detector-fault Failure Mode. |
+| `recipient_list_test.py` | Notification Class 1's writable Recipient_List: write, read back, deliver. |
+| `out_of_service_test.py` | Analog Input 1's writable Out_Of_Service: Present_Value write refused, then accepted out of service. |
 
 ## `life_safety_test.py` - smoke, silence, acknowledge, reset
 
@@ -97,6 +99,26 @@ WriteProperty of `Present_Value` is refused.
 4. `detector quiet` -> the return to normal (`FAULT` -> normal) arrives;
    `Reliability` `NO_FAULT_DETECTED`, `Event_State` `NORMAL`.
 
+## `out_of_service_test.py` - Analog Input 1's Out_Of_Service is writable
+
+1. `Out_Of_Service` reads FALSE and is in the `Property_List`; a `Present_Value` write is
+   refused (`write-access-denied`).
+2. Writing `Out_Of_Service` TRUE is accepted: it reads TRUE and `Status_Flags` has the
+   OUT_OF_SERVICE bit. A SubscribeCOV is accepted, `Present_Value` 42.5 is written and reads
+   back.
+3. Writing it FALSE returns `Present_Value` to the sensor (21.5) and clears the bit.
+4. Binary Input 1, Analog Output 1 and Binary Output 1 still refuse a write to
+   `Out_Of_Service`.
+
+## `recipient_list_test.py` - the Recipient_List is writable
+
+1. The workstation is bound; `Recipient_List` reads the default entry (Device 389107,
+   Process Identifier 1, confirmed, always, every transition).
+2. A two-entry list (adding Device 389108, unconfirmed, to-offnormal only) is written
+   and reads back unchanged; the default is written back and reads back unchanged.
+3. `detector smoke` -> the workstation receives the point's alarm through the written
+   list.
+
 ## `discovery_test.py` - every listed property reads as a value
 
 1. **Who-Is** (for 389007, unicast) -> the device's I-Am.
@@ -115,6 +137,30 @@ WriteProperty of `Present_Value` is refused.
    three reads Explorer 4.23.2.0 found failing at stack 6.0.21 (reported against
    B-SS-CPP as #20, #21, #22; every example in the series serves the same
    Network Port).
+5. **Device `Database_Revision`** reads 11.
+6. **SubscribeCOV** on Analog Input 1 with an 8-hour lifetime (28800 s) gets a
+   SimpleACK (the BTL Test Plan requires 8-hour lifetimes for DS-COV-B, 135.1
+   9.10.1.10); one second more gets an Error; the cancellation (no lifetime) gets
+   a SimpleACK.
+
+## `configuration_test.py` - the Device's identity is configurable at start-up
+
+Cl. 12.1.1.3 and 12.1.1.4 require the Device's Object_Identifier and Object_Name
+to be configurable (Object_Name must be unique across the internetwork).
+
+1. **No options** (the control): Device 389007 answers Who-Is, and its
+   Object_Name is the default `Chipkin Example B-LSC`.
+2. **`--deviceID 389907 --deviceName "Chipkin Example B-LSC Unit 2"`**: Who-Is,
+   ReadProperty, the ready line and a Who-Has by name all see the configured
+   instance and name; 389007 answers OBJECT / UNKNOWN_OBJECT. A WriteProperty of
+   the Device's Object_Name is refused and the name is unchanged: it changes only
+   at start-up.
+3. **Limits**: an empty or a 256-byte `--deviceName` prints a warning and keeps
+   the default; a 255-byte one is served whole.
+4. **`--help`** lists `--port`, `--deviceID`, `--deviceName` and `--xml`, and not
+   `--dcc-password` (the DeviceCommunicationControl / ReinitializeDevice password
+   is `DCC_PASSWORD` in `main.cpp`); with `--xml` the console shows each frame as
+   an XML block.
 
 ## Results
 

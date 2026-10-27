@@ -3,7 +3,7 @@
 # Public-domain example code (CC0) - see ../LICENSE.
 """B-LSC discovery: read every property the life safety controller says it has, the way a client does.
 
-    python3 tests/discovery_test.py [--exe build/BACnetExampleBLSC] [--port 47821]
+    python3 tests/discovery_test.py [--exe build/BACnetExampleBLSC] [--port 47835]
 
 What a BACnet client such as Chipkin BACnet Explorer does when it discovers a device,
 done over the wire from outside the example:
@@ -55,6 +55,25 @@ EXPECTED_OBJECTS = [DEVICE,
                     (OBJECT_TYPE_NOTIFICATION_CLASS, 1),         # "Crimson"
                     NETWORK_PORT]
 
+# Database_Revision (cl. 12.11): the stack starts it at 0 and adds 1 for each object the
+# example adds at start-up - the Device and the ten objects above - and nothing creates,
+# deletes or renames an object afterwards, so it reads 11 for the life of the process
+# (docs/PICS.md).
+PROPERTY_DATABASE_REVISION = 155
+EXPECTED_DATABASE_REVISION = len(EXPECTED_OBJECTS)
+
+# Analog Input 1's COV_Increment (cl. 12.2.16): required because the object supports COV
+# reporting (cl. 12.2 footnote 2), as main.cpp serves it.
+PROPERTY_COV_INCREMENT = 22
+EXPECTED_COV_INCREMENT = 1.0
+
+# SubscribeCOV (cl. 13.14): Analog Input 1 "Bronze" is COV-subscribable, and the device
+# accepts lifetimes up to 8 hours (main.cpp COV_MAX_SUPPORTED_LIFETIME_SECONDS; the BTL Test
+# Plan requires it for DS-COV-B, 135.1 9.10.1.10). One second more is refused.
+SERVICE_SUBSCRIBE_COV = 5              # BACnetConfirmedServiceChoice subscribeCOV
+COV_PROCESS_IDENTIFIER = 57
+COV_MAX_LIFETIME_SECONDS = 8 * 60 * 60
+
 # The four properties cl. 12.1.1.4.1 says Property_List does not contain.
 PROPERTY_OBJECT_TYPE = 79
 NOT_IN_PROPERTY_LIST = [wiretest.PROPERTY_OBJECT_IDENTIFIER, wiretest.PROPERTY_OBJECT_NAME,
@@ -86,14 +105,25 @@ def parser():
     arguments = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     arguments.add_argument("--exe", default=str(wiretest.default_exe(REPOSITORY, "BACnetExampleBLSC")),
                            help="path to BACnetExampleBLSC (default: build/BACnetExampleBLSC)")
-    arguments.add_argument("--port", type=int, default=47821,
-                           help="the life safety controller's UDP port (default 47821)")
+    arguments.add_argument("--port", type=int, default=47835,
+                           help="the life safety controller's UDP port (default 47835)")
     return arguments
 
 
 def object_text(object_identifier):
     object_type, instance = object_identifier
     return f"{OBJECT_TYPE_NAMES.get(object_type, f'object type {object_type}')} {instance}"
+
+
+def subscribe_cov_request(invoke_id, object_identifier, lifetime=None):
+    """SubscribeCOV-Request (cl. 13.14.1): subscriber-process-identifier [0], monitored-object [1],
+    and for a subscription issue-confirmed-notifications [2] (FALSE) and lifetime [3]; with
+    lifetime=None both are left out, which cancels the subscription."""
+    parameters = (wiretest.context_unsigned(0, COV_PROCESS_IDENTIFIER) +
+                  wiretest.context_object_id(1, *object_identifier))
+    if lifetime is not None:
+        parameters += wiretest.context_boolean(2, False) + wiretest.context_unsigned(3, lifetime)
+    return wiretest.confirmed_request(invoke_id, SERVICE_SUBSCRIBE_COV, parameters)
 
 
 def outcome(answer):
@@ -180,6 +210,28 @@ def main():
             record(f"Network Port 1 {name} ({property_identifier}): listed in Property_List and reads as a value "
                    f"(issue {issue})", listed and failure is None,
                    "not in Property_List" if not listed else (failure or ""))
+
+        database_revision = client.read_property(args.port, *DEVICE, PROPERTY_DATABASE_REVISION, timeout=2.0)
+        record(f"Device Database_Revision reads {EXPECTED_DATABASE_REVISION}, one per object added at start-up "
+               "(docs/PICS.md)", is_value(database_revision) and database_revision.value == EXPECTED_DATABASE_REVISION,
+               outcome(database_revision))
+
+        bronze = (wiretest.OBJECT_TYPE_ANALOG_INPUT, 1)
+        record("Analog Input 1 lists COV_Increment in its Property_List (it supports COV reporting, "
+               "cl. 12.2 footnote 2)", PROPERTY_COV_INCREMENT in property_lists.get(bronze, []))
+        cov_increment = client.read_property(args.port, *bronze, PROPERTY_COV_INCREMENT, timeout=2.0)
+        record(f"Analog Input 1 COV_Increment reads {EXPECTED_COV_INCREMENT}",
+               is_value(cov_increment) and cov_increment.value == EXPECTED_COV_INCREMENT, outcome(cov_increment))
+        eight_hours = client.request(lambda invoke_id: subscribe_cov_request(
+            invoke_id, bronze, COV_MAX_LIFETIME_SECONDS), args.port)
+        record("SubscribeCOV on Analog Input 1 with an 8-hour lifetime (28800 s) is accepted (DS-COV-B)",
+               eight_hours.acked, outcome(eight_hours))
+        too_long = client.request(lambda invoke_id: subscribe_cov_request(
+            invoke_id, bronze, COV_MAX_LIFETIME_SECONDS + 1), args.port)
+        record("SubscribeCOV with a lifetime one second over 8 hours is refused",
+               too_long.error is not None, outcome(too_long))
+        cancelled = client.request(lambda invoke_id: subscribe_cov_request(invoke_id, bronze), args.port)
+        record("SubscribeCOV cancellation (no lifetime) is accepted", cancelled.acked, outcome(cancelled))
     finally:
         client.close()
         device.stop()

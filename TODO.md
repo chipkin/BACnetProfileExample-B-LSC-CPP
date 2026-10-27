@@ -4,7 +4,7 @@ This example is **Profile-functional** (series bar, `docs/GLOSSARY.md` in the
 examples-series folder): it performs the B-LSC Profile Function against a Peer, shows
 its Failure Modes, and proves both with Wire Tests (`tests/`). The items below are what
 it still does not do, why, and what it would take. Re-check every entry whenever the
-Stack Pin moves. Checked at stack `6.x` @ `64b2cfac5` (6.0.23), 2026-10-16.
+Stack Pin moves. Checked at stack `6.x` @ `69b6249f` (6.0.23), 2026-10-26.
 
 ## 1. Life Safety Zone 1 (Azure) Zone_Members cannot be set [KNOWN GAP]
 
@@ -45,8 +45,9 @@ works - the Wire Tests prove it - but:
 
 ## 3. Not Wire-Tested
 
-- **COV** (DS-COV-B): Amber's and Bronze's `Present_Value` are subscribable and every
-  detector change calls `UpdateValue`, but no Wire Test subscribes.
+- **COV notifications** (DS-COV-B): Amber's and Bronze's `Present_Value` are subscribable and every
+  detector change calls `UpdateValue`. The Wire Tests subscribe (8-hour lifetime, and one during
+  Out_Of_Service) but none waits for the COV notification itself; the BTL run measures it.
 - **A silent recipient**: `Number_Of_APDU_Retries` is served as 3 and the Wire Test
   checks the value, but no test lets a notification go unanswered and counts the
   retransmissions (B-AAC-CPP's `silent_recipient_test.py` does that).
@@ -62,3 +63,11 @@ works - the Wire Tests prove it - but:
 - The alarms go, confirmed, to a particular recipient (Device 389107, the operator
   workstation), not the subnet broadcast.
 - AcknowledgeAlarm and GetEventInformation are exercised end to end.
+
+## 4. Other limits at 1.3.0
+
+- **Notification Class 1's `Recipient_List` is not kept across a restart.** A management
+  station can write it (cl. 12.21) and the written list holds until the example restarts,
+  then the seeded entry (Device 389107, confirmed) returns.
+- **Backup and restore are not supported**: ReinitializeDevice START_BACKUP and
+  START_RESTORE are answered with an Error (OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED).

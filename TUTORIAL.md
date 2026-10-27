@@ -30,12 +30,12 @@ all in the `CHANGE ALL OF THIS BEFORE YOU SHIP` block at the top of
 That block is the authoritative checklist; it is in the source rather than
 here so it cannot be skipped by someone who only reads the code. In
 particular, `DEVICE_NAME` carries its own warning: `Object_Name` must be
-unique across the BACnet internetwork, it is a compile-time constant in this
-example, and a real product must make it per-unit configurable too (serial
-number, DIP switches, a config file, or a `--deviceName` argument) - the
-device *instance* is already runtime-configurable via `--deviceID`, but
-shipping two units with the same compiled-in `Object_Name` is a spec
-violation clients will not politely ignore.
+unique across the BACnet internetwork. The name there is only the default:
+each unit takes its own with `--deviceName` at start-up, as it takes its
+instance with `--deviceID`. A real product configures it per unit (a serial
+number, DIP switches, a config file, or this argument); shipping two units
+with the same `Object_Name` is a spec violation clients will not politely
+ignore.
 
 **Wire in a real detector** - the smoke detector is **Simulation** (`main.cpp`
 section 1b). Everything it does goes through one function,
@@ -51,9 +51,13 @@ by device instance, `RECIPIENT_DEVICE_INSTANCE` (389107). Set it to your
 head-end's instance; the stack finds the address from its I-Am (and sends a
 Who-Is for it until it has one). A recipient that has not announced itself
 gets nothing - check the Device's `Device_Address_Binding` if alarms vanish.
-A B-LSC is "not required to support modification of its alarm and event
-reporting by another device" (L.5.2), so `Recipient_List` is not writable
-here; a B-ALSC must allow it.
+That entry is the default: `Recipient_List` is writable, so a management
+station can redirect the alarms at run time (a written list lasts until the
+example restarts). A B-LSC is "not required to support modification of its
+alarm and event reporting by another device" (L.5.2), but a read-only
+`Recipient_List` would have to be the one unconfirmed local-broadcast entry
+clause 12.21 defines, which would lose the confirmed delivery to a named
+workstation.
 
 **Change the latching and reset rules** - they are the "logic internal to the
 device" cl. 12.15 leaves a local matter, all in `main.cpp`: `FollowReading()`
@@ -89,7 +93,7 @@ what turns a plain Life Safety Point into an alarm source, and it is
 why `Event_State` moves from "defaulted by coincidence" to "genuinely
 computed" the moment you copy this pattern to a new alarming object.
 
-At stack `6.x` @ `64b2cfac5` a client sees what this table describes: every
+At stack `6.x` @ `69b6249f` (as from `64b2cfac5`) a client sees what this table describes: every
 row reads over the wire. (Up to stack `abd4cee1` every row except
 `Object_Identifier`/`Object_Type` answered `unknown-object`, because the stack's
 dispatch for these two object types bailed before reaching the callbacks; stack
@@ -188,8 +192,8 @@ rather than against "it looked fine in the explorer":
 
 `docs/PICS.md` is partly generated. `docs/objects.json` describes each object
 and who serves which property; the series tool regenerates the object tables
-from it plus the stack's own `docs/property-profile-reference.md` at the
-pinned commit:
+from it plus the CAS BACnet Stack's property profiles (a reference the series
+tool vendors):
 
 ```bash
 python tools/gen-objects-properties.py BACnetProfileExample-B-LSC-CPP            # rewrite

@@ -72,7 +72,8 @@
 // Each object has a colour name (the convention shared across this example
 // series):
 //
-//     Device 389007            "Chipkin Example B-LSC"     (instance configurable with --deviceID)
+//     Device 389007            "Chipkin Example B-LSC"     (instance configurable with --deviceID,
+//                                                          Object_Name with --deviceName)
 //     Analog Input  1          "Bronze"      (REAL, degrees Celsius; read-only)
 //     Binary Input  1          "Emerald"     (active / inactive; read-only)
 //     Multi-State Input 1      "Hot Pink"    (state 1..3; read-only)
@@ -115,7 +116,7 @@
 // move the simulated detector through the loopback-only test control channel
 // (simulation/SimulationControl.h), which is off unless
 // BLSC_SIMULATION_CONTROL_PORT is set.
-// Command line: --port <n>, --deviceID <n>.
+// Command line: --port <n>, --deviceID <n>, --deviceName <text>, --xml.
 //
 // All the UDP/stack plumbing lives in common/CASExampleHelper so this file can
 // stay focused on the BACnet logic.
@@ -145,7 +146,7 @@ using namespace CASBACnetStackExampleConstants;
 // 1. Example + device configuration
 // -----------------------------------------------------------------------------
 static const char* APP_NAME = "BACnet B-LSC (Life Safety Controller) Example - C++";
-static const char* APP_VERSION = "1.2.0";
+static const char* APP_VERSION = "1.3.0";
 
 // The device instance. BACnet requires this to be configurable, so it defaults
 // to 389007 (docs/colour-table.md) and can be overridden on the command line
@@ -166,24 +167,26 @@ static uint32_t g_deviceInstance = 389007;
 // Update VENDOR_NAME below to match.
 static const uint32_t VENDOR_IDENTIFIER = 389;
 
-// Your device's Object_Name. MUST BE UNIQUE ACROSS THE BACNET INTERNETWORK -
-// this is the one that will bite you. The device INSTANCE is runtime-
-// configurable via --deviceID (see g_deviceInstance above), but DEVICE_NAME is
-// a compile-time constant: ship two units and configure their instances
-// correctly, and both still announce Object_Name "Chipkin Example B-LSC" - a spec violation
-// on the wire, not just a documentation nit. In a real product, Object_Name
-// must be made per-unit configurable too - a serial number, DIP switches, a
-// config file, or a --deviceName command-line argument, the same way
-// --deviceID makes the instance configurable here.
+// Your device's Object_Name - the DEFAULT one. Object_Name MUST BE UNIQUE ACROSS
+// THE BACNET INTERNETWORK (cl. 12.1.1.4) - two devices answering with the same
+// Object_Name is a spec violation, and nothing on the wire flags it as an error.
+// So it must be per-unit configurable, exactly like the instance: this example
+// takes it at start-up with --deviceName <text> (common/ ParseDeviceNameArg, read into g_deviceName in
+// main()); DEVICE_NAME is only what a unit announces when nobody configured it.
+// In your product, configure the name per unit (a serial number, DIP switches, a
+// config file, or this argument) and change the default below to something that
+// says "not configured yet".
 static const char* DEVICE_NAME = "Chipkin Example B-LSC";
+static const char* g_deviceName = DEVICE_NAME; // --deviceName, or the default
 
 // What your device actually is - replace this tutorial description with your
-// product's own.
+// product's own. Keep it under 255 characters: the stack holds at most
+// STACK_OPTION_MAX_CHARACTER_STRING_SIZE - 1 (255) octets from a callback and
+// refuses a longer value, so the property would read as "".
 static const char* DEVICE_DESCRIPTION =
     "Chipkin CAS BACnet Stack example - B-LSC (Life Safety Controller) profile. "
     "A SIMULATED smoke detector (Life Safety Point 1) and its zone raise life-safety "
-    "alarms to an operator workstation, which silences, acknowledges and resets them "
-    "(AE-LS-B / AE-ACK-B / AE-INFO-B).";
+    "alarms to an operator workstation, which silences, acknowledges and resets them.";
 
 // Device identity strings (read by clients, and used to populate I-Am).
 // VENDOR_NAME must match VENDOR_IDENTIFIER above - your company name, not
@@ -237,6 +240,25 @@ static uint16_t g_bacnetIpUdpPort = 47808;
 // nudged by the up/down arrow keys. A real sensor would update this from
 // hardware instead.
 static float g_analogInput1Value = 21.5f;
+
+// Analog Input 1's Out_Of_Service (cl. 12.2): writable. While TRUE the object is
+// decoupled from the sensor, Present_Value is the value a client wrote (the
+// stack accepts that write only while Out_Of_Service is TRUE, cl. 12.2 footnote),
+// and the Status_Flags OUT_OF_SERVICE bit is set. Starts FALSE.
+static bool g_analogInput1OutOfService = false;
+static float g_analogInput1ClientValue = 21.5f;
+// A write to Out_Of_Service or (while out of service) Present_Value is acknowledged first
+// and announced to COV subscribers from the main loop, so the SimpleACK reaches the client
+// before the change-of-value notifications that write causes.
+static bool g_analogInput1ChangePending = false;
+
+// Analog Input 1's COV_Increment (cl. 12.2.16): the smallest Present_Value change
+// that sends a COV notification to a SubscribeCOV subscriber. Analog Input 1
+// supports COV reporting, so cl. 12.2 footnote 2 REQUIRES this property; the stack
+// leaves it absent unless the application enables it (see the setup in main()).
+// 1.0 deg C: each up/down nudge (1.1) notifies. Not writable.
+static const uint32_t PROPERTY_IDENTIFIER_COV_INCREMENT = 22;
+static const float ANALOG_INPUT_COV_INCREMENT = 1.0f;
 
 // The commandable OUTPUT objects (all instance 1) and their colour names. These
 // are what make this a B-SA actuator: clients drive them with WriteProperty.
@@ -343,16 +365,25 @@ static const uint8_t NC_PRIORITY_TO_NORMAL = 200;
 // the stack retries a notification the workstation does not answer (see
 // NUMBER_OF_APDU_RETRIES) and the workstation knows it has missed nothing.
 // 389107 is this example's choice for its Peer (B-LSC's 389007 + 100); on a real
-// site it is the head-end's device instance. A B-LSC is "not required to support
-// modification of its alarm and event reporting by another device" (L.5.2), so
-// this list is configured here, not over the network.
+// site it is the head-end's device instance. This entry is the DEFAULT: the
+// Recipient_List is also WRITABLE (see main()), so a management station can
+// redirect the alarms at run time. A B-LSC is "not required to support
+// modification of its alarm and event reporting by another device" (L.5.2), but a
+// READ-ONLY Recipient_List would have to be the one unconfirmed local-broadcast
+// entry cl. 12.21 defines - which would lose the confirmed delivery to a named
+// workstation this example is built on. A written list lives for the life of the
+// process, like every other value this example holds; a restart brings back this
+// default.
 static const uint32_t RECIPIENT_DEVICE_INSTANCE = 389107;
 static const uint32_t RECIPIENT_PROCESS_IDENTIFIER = 1;
 
 // COV settings (DS-COV-B). Bronze (Analog Input 1) and Amber (Life Safety Point 1)
 // Present_Value are subscribable - see BACnetStack_SetPropertySubscribable in main().
+// The longest lifetime a SubscribeCOV may ask for: 8 hours. The BTL Test Plan lists
+// "Supports Lifetimes up to 8 hours in duration" as required for DS-COV-B (135.1
+// 9.10.1.10); a longer lifetime is refused with SERVICES / VALUE_OUT_OF_RANGE.
 static const uint32_t COV_MAX_ACTIVE_SUBSCRIPTIONS = 32;
-static const uint32_t COV_MAX_SUPPORTED_LIFETIME_SECONDS = 3600;
+static const uint32_t COV_MAX_SUPPORTED_LIFETIME_SECONDS = 8 * 60 * 60;
 
 // BACnet object type / property identifier / service numbers not already in
 // CASBACnetStackExampleConstants.h (verified against BACnetObjectType.h /
@@ -363,6 +394,7 @@ static const uint16_t OBJECT_TYPE_LIFE_SAFETY_ZONE = 22;   // "Azure"
 static const uint32_t PROPERTY_IDENTIFIER_NUMBER_OF_APDU_RETRIES = 73;
 static const uint32_t PROPERTY_IDENTIFIER_RELIABILITY = 103;
 static const uint32_t PROPERTY_IDENTIFIER_MODE = 160;
+static const uint32_t PROPERTY_IDENTIFIER_RECIPIENT_LIST = 102;
 static const uint32_t PROPERTY_IDENTIFIER_OPERATION_EXPECTED = 161;
 static const uint32_t PROPERTY_IDENTIFIER_SILENCED = 163;
 static const uint32_t PROPERTY_IDENTIFIER_TRACKING_VALUE = 164;
@@ -628,7 +660,13 @@ bool GetPropertyReal(const uint32_t deviceInstance, const uint16_t objectType,
         // this callback runs on the BACnetStack_Tick() thread, so blocking it
         // delays all BACnet processing. Sample the sensor on a timer/another
         // thread and just hand back the latest value from here.
-        *value = g_analogInput1Value;
+        *value = g_analogInput1OutOfService ? g_analogInput1ClientValue : g_analogInput1Value;
+        return true;
+    }
+    if (objectType == OBJECT_TYPE_ANALOG_INPUT &&
+        objectInstance == ANALOG_INPUT_INSTANCE &&
+        propertyIdentifier == PROPERTY_IDENTIFIER_COV_INCREMENT) {
+        *value = ANALOG_INPUT_COV_INCREMENT;
         return true;
     }
     // Analog Output (commandable): serve its Priority_Array slots and
@@ -828,8 +866,8 @@ bool GetPropertyUnsignedInteger(const uint32_t deviceInstance, const uint16_t ob
 }
 
 // BOOLEAN - Out_Of_Service is a required property of every input object and of
-// the Network Port. This is a read-only sensor, so nothing is ever out of
-// service: always false.
+// the Network Port. Analog Input 1's is writable (see SetPropertyBool); every
+// other object is never taken out of service: always false.
 bool GetPropertyBool(const uint32_t deviceInstance, const uint16_t objectType,
                      const uint32_t objectInstance, const uint32_t propertyIdentifier,
                      bool* value, const bool useArrayIndex,
@@ -850,7 +888,13 @@ bool GetPropertyBool(const uint32_t deviceInstance, const uint16_t objectType,
         return true;
     }
     // Out_Of_Service is a required property of every input and output object and of
-    // the Network Port. This example never takes anything out of service: false.
+    // the Network Port. Analog Input 1's is writable; this example takes nothing
+    // else out of service: false.
+    if (propertyIdentifier == PROPERTY_IDENTIFIER_OUT_OF_SERVICE &&
+        objectType == OBJECT_TYPE_ANALOG_INPUT && objectInstance == ANALOG_INPUT_INSTANCE) {
+        *value = g_analogInput1OutOfService;
+        return true;
+    }
     if (propertyIdentifier == PROPERTY_IDENTIFIER_OUT_OF_SERVICE &&
         (objectType == OBJECT_TYPE_ANALOG_INPUT ||
          objectType == OBJECT_TYPE_BINARY_INPUT ||
@@ -904,16 +948,19 @@ static bool ReturnCharacterString(const char* text, char* value,
                                   const uint32_t maxElementCount,
                                   uint8_t* encodingType) {
     uint32_t length = (uint32_t)strlen(text);
-    if (length > maxElementCount) {
+    // The stack offers a buffer of maxElementCount octets but holds at most
+    // maxElementCount - 1: a value of exactly maxElementCount is refused and the
+    // property reads as an empty string.
+    if (maxElementCount > 0 && length >= maxElementCount) {
         // Truncate SILENTLY to fit the stack's buffer. maxElementCount is
         // MAX_CHARACTER_STRING_SIZE (256 in this build), and our longest string
-        // (DEVICE_DESCRIPTION) fits with room to spare - so this never trips
+        // (DEVICE_DESCRIPTION, 235 characters) fits - so this never trips
         // here. But if you build with STACK_OPTION_TARGET_EMBEDDED, that limit drops to
         // 64, and a long Object_Name or Description would be clipped mid-word
         // with nothing on the wire or console to tell you. If you lengthen any
         // served string, check it against MAX_CHARACTER_STRING_SIZE for your
         // target, or make this truncation loud.
-        length = maxElementCount;
+        length = maxElementCount - 1;
     }
     memcpy(value, text, length);
     *valueElementCount = length;
@@ -954,7 +1001,7 @@ bool GetPropertyCharString(const uint32_t deviceInstance, const uint16_t objectT
     // Object_Name - the colour name for each object.
     if (propertyIdentifier == PROPERTY_IDENTIFIER_OBJECT_NAME) {
         if (objectType == OBJECT_TYPE_DEVICE && objectInstance == g_deviceInstance) {
-            return ReturnCharacterString(DEVICE_NAME, value, valueElementCount, maxElementCount, encodingType);
+            return ReturnCharacterString(g_deviceName, value, valueElementCount, maxElementCount, encodingType);
         }
         if (objectType == OBJECT_TYPE_ANALOG_INPUT && objectInstance == ANALOG_INPUT_INSTANCE) {
             return ReturnCharacterString("Bronze", value, valueElementCount, maxElementCount, encodingType);
@@ -1036,6 +1083,16 @@ bool SetPropertyReal(const uint32_t deviceInstance, const uint16_t objectType,
     if (deviceInstance != g_deviceInstance) {
         return false;
     }
+    // Analog Input 1 (Bronze) Present_Value: the stack hands a client write here only
+    // while Out_Of_Service is TRUE (it answers write-access-denied otherwise).
+    if (objectType == OBJECT_TYPE_ANALOG_INPUT && objectInstance == ANALOG_INPUT_INSTANCE &&
+        propertyIdentifier == PROPERTY_IDENTIFIER_PRESENT_VALUE) {
+        g_analogInput1ClientValue = value;
+        g_analogInput1ChangePending = true; // fed to Bronze's COV subscribers (DS-COV-B) from the main loop
+        printf("WriteProperty: Analog Input %u (Bronze) <- %.2f (Out_Of_Service)\n",
+               objectInstance, value);
+        return true;
+    }
     Commandable* c = GetCommandable(objectType, objectInstance);
     if (c != NULL && objectType == OBJECT_TYPE_ANALOG_OUTPUT &&
         propertyIdentifier == PROPERTY_IDENTIFIER_PRESENT_VALUE) {
@@ -1049,6 +1106,34 @@ bool SetPropertyReal(const uint32_t deviceInstance, const uint16_t objectType,
         CommandWrite(c, priority, (double)value);
         printf("WriteProperty: Analog Output %u (Chartreuse) <- %.2f @ priority %u\n",
                objectInstance, value, EffectivePriority(priority));
+        return true;
+    }
+    return false;
+}
+
+// BOOLEAN write - Analog Input 1 (Bronze) Out_Of_Service. TRUE decouples the input
+// from the (simulated) sensor: Present_Value then holds a client-written value
+// (starting at the current reading) and Status_Flags gains OUT_OF_SERVICE. FALSE
+// returns it to the sensor.
+bool SetPropertyBool(const uint32_t deviceInstance, const uint16_t objectType,
+                     const uint32_t objectInstance, const uint32_t propertyIdentifier,
+                     const bool value, const bool useArrayIndex,
+                     const uint32_t propertyArrayIndex, const uint8_t priority,
+                     uint32_t* errorCode) {
+    (void)useArrayIndex;
+    (void)propertyArrayIndex;
+    (void)priority;
+    (void)errorCode;
+    if (deviceInstance == g_deviceInstance && objectType == OBJECT_TYPE_ANALOG_INPUT &&
+        objectInstance == ANALOG_INPUT_INSTANCE &&
+        propertyIdentifier == PROPERTY_IDENTIFIER_OUT_OF_SERVICE) {
+        if (value && !g_analogInput1OutOfService) {
+            g_analogInput1ClientValue = g_analogInput1Value;
+        }
+        g_analogInput1OutOfService = value;
+        g_analogInput1ChangePending = true; // announced from the main loop, after the SimpleACK
+        printf("WriteProperty: Analog Input %u (Bronze) Out_Of_Service <- %s\n",
+               objectInstance, value ? "TRUE" : "FALSE");
         return true;
     }
     return false;
@@ -1653,11 +1738,18 @@ int main(int argc, char** argv) {
     // --- Command line + version --------------------------------------------
     // --help / --version print and exit, so handle them before we bind a socket
     // or touch the stack.
-    if (CASExampleHelper::HandleHelpAndVersionArgs(argc, argv, APP_NAME, APP_VERSION)) {
+    // The help lists only the options this example reads: no --dcc-password (the
+    // DeviceCommunicationControl / ReinitializeDevice password is DCC_PASSWORD in
+    // this file, not a command-line option), and --deviceName (read below).
+    if (CASExampleHelper::HandleHelpAndVersionArgs(argc, argv, APP_NAME, APP_VERSION,
+                                                   false,   // no --dcc-password
+                                                   true)) { // --deviceName
         return 0;
     }
     const uint16_t port = CASExampleHelper::ParsePortArg(argc, argv, 47808);
     g_deviceInstance = CASExampleHelper::ParseDeviceIdArg(argc, argv, g_deviceInstance);
+    g_deviceName = CASExampleHelper::ParseDeviceNameArg(argc, argv, DEVICE_NAME);
+    CASExampleHelper::ParseXmlLogArg(argc, argv); // --xml: dump every RX/TX frame as XML instead of one line (off by default)
     CASExampleHelper::PrintVersion(APP_NAME, APP_VERSION);
 
     // --- Bind the BACnet/IP socket -----------------------------------------
@@ -1695,6 +1787,7 @@ int main(int argc, char** argv) {
     // outputs. One callback per written data type, plus the NULL callback that
     // relinquishes a priority slot.
     BACnetStack_RegisterCallbackSetPropertyReal(SetPropertyReal);
+    BACnetStack_RegisterCallbackSetPropertyBool(SetPropertyBool);
     BACnetStack_RegisterCallbackSetPropertyEnumerated(SetPropertyEnumerated);
     BACnetStack_RegisterCallbackSetPropertyUnsignedInteger(SetPropertyUnsignedInteger);
     BACnetStack_RegisterCallbackSetPropertyNull(SetPropertyNull);
@@ -1850,6 +1943,21 @@ int main(int argc, char** argv) {
         printf("Error: Failed to enable State_Text on Multi-State Input 1 (Hot Pink).\n");
         return 1;
     }
+    // Analog Input 1 (Bronze) supports COV reporting (DS-COV-B), so its COV_Increment
+    // is required (cl. 12.2 footnote 2); GetPropertyReal serves the value.
+    if (!BACnetStack_SetPropertyEnabled(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT,
+                                        ANALOG_INPUT_INSTANCE, PROPERTY_IDENTIFIER_COV_INCREMENT, true)) {
+        printf("Error: Failed to enable COV_Increment on Analog Input 1 (Bronze).\n");
+        return 1;
+    }
+    // Analog Input 1's Out_Of_Service is writable (cl. 12.2). Present_Value then
+    // becomes writable while Out_Of_Service is TRUE (stack-enforced), which lets a
+    // client drive COV and the object's Status_Flags without touching the sensor.
+    if (!BACnetStack_SetPropertyWritable(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT,
+                                         ANALOG_INPUT_INSTANCE, PROPERTY_IDENTIFIER_OUT_OF_SERVICE, true)) {
+        printf("Error: Failed to make Out_Of_Service of Analog Input 1 (Bronze) writable.\n");
+        return 1;
+    }
 
     // --- Make the output objects commandable --------------------------------
     // A commandable object's Present_Value is resolved from a 16-slot
@@ -1941,6 +2049,16 @@ int main(int argc, char** argv) {
         printf("Error: could not seed the Notification Class recipient (Crimson).\n");
         return 1;
     }
+    //    ... and make Crimson's Recipient_List WRITABLE. The stack decodes and stores
+    //    a written BACnetDestination list itself (it is a stack-held property, so no
+    //    Set callback is needed), and a device-instance recipient written this way is
+    //    resolved from its I-Am exactly like the seeded one. Cl. 12.21: a read-only
+    //    list would have to be the single unconfirmed local-broadcast entry.
+    if (!BACnetStack_SetPropertyWritable(g_deviceInstance, OBJECT_TYPE_NOTIFICATION_CLASS,
+                                         NOTIFICATION_CLASS_INSTANCE, PROPERTY_IDENTIFIER_RECIPIENT_LIST, true)) {
+        printf("Error: could not make Notification Class 1 (Crimson) Recipient_List writable.\n");
+        return 1;
+    }
 
     // 4) Turn on intrinsic event reporting for Amber and Azure, routed through Crimson.
     if (!BACnetStack_SetAlarmsAndEventsForObjectEnabled(
@@ -2026,7 +2144,7 @@ int main(int argc, char** argv) {
     }
 
     printf("FYI: Device %u (\"%s\") ready. Vendor ID %u. Press 'h' for help.\n",
-           g_deviceInstance, DEVICE_NAME, VENDOR_IDENTIFIER);
+           g_deviceInstance, g_deviceName, VENDOR_IDENTIFIER);
 
     // --- Run the stack ------------------------------------------------------
     // BACnetStack_Tick() processes incoming messages and timers. Call it
@@ -2060,6 +2178,7 @@ int main(int argc, char** argv) {
             if (restartKind == CASExampleHelper::RestartKind::Cold) {
                 printf("Restart: COLDSTART - restoring power-on state.\n");
                 g_analogInput1Value = 21.5f;
+                g_analogInput1OutOfService = false;
                 const Commandable analogOutputAtPowerOn = { { false }, { 0 }, 20.0 };
                 const Commandable binaryOutputAtPowerOn = { { false }, { 0 }, 0.0 };
                 const Commandable multiStateOutputAtPowerOn = { { false }, { 0 }, 1.0 };
@@ -2081,6 +2200,16 @@ int main(int argc, char** argv) {
             // address changed).
             CASExampleHelper::SendIAm(g_deviceInstance);
             printf("Restart: complete. Device %u is back.\n", g_deviceInstance);
+        }
+
+        if (g_analogInput1ChangePending) {
+            // Present_Value and Status_Flags (OUT_OF_SERVICE) of Analog Input 1 changed by a
+            // client write: let COV subscribers see it (DS-COV-B).
+            g_analogInput1ChangePending = false;
+            BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT, ANALOG_INPUT_INSTANCE,
+                                    PROPERTY_IDENTIFIER_PRESENT_VALUE);
+            BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT, ANALOG_INPUT_INSTANCE,
+                                    PROPERTY_IDENTIFIER_STATUS_FLAGS);
         }
 
         switch (CASExampleHelper::PollKey()) {
