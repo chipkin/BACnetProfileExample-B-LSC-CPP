@@ -4,7 +4,8 @@ This example is **Profile-functional** (series bar, `docs/GLOSSARY.md` in the
 examples-series folder): it performs the B-LSC Profile Function against a Peer, shows
 its Failure Modes, and proves both with Wire Tests (`tests/`). The items below are what
 it still does not do, why, and what it would take. Re-check every entry whenever the
-Stack Pin moves. Checked at stack `6.x` @ `69b6249f` (6.0.23), 2026-10-26.
+Stack Pin moves. Checked at stack `6.x` @ `1e7dffe2b` (6.0.23): the Wire Tests passed on
+Windows on 2026-11-01.
 
 ## 1. Life Safety Zone 1 (Azure) Zone_Members cannot be set [KNOWN GAP]
 
@@ -64,7 +65,7 @@ works - the Wire Tests prove it - but:
   workstation), not the subnet broadcast.
 - AcknowledgeAlarm and GetEventInformation are exercised end to end.
 
-## 4. Other limits at 1.3.0
+## 4. Other limits at 1.3.1
 
 - **Notification Class 1's `Recipient_List` is not kept across a restart.** A management
   station can write it (cl. 12.21) and the written list holds until the example restarts,

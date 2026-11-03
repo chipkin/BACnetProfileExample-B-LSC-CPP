@@ -7,13 +7,13 @@ addresses.
 
 | | |
 |---|---|
-| Date | 2026-10-27 |
-| Example | BACnet B-LSC (Life Safety Controller) Example - C++ v1.2.0 (`common/` 3.5.0), CAS BACnet Stack `6.x` @ `69b6249f` |
+| Date | 2026-10-30 |
+| Example | BACnet B-LSC (Life Safety Controller) Example - C++ v1.3.0 (`common/` 3.5.0), CAS BACnet Stack `6.x` @ `69b6249f` |
 | Profile | B-LSC (BACnet Life Safety Controller) |
 | Transport | BACnet/IP, UDP port 47835 |
 | VeriBACnet | 0.20.0 (its test device uses CAS BACnet Stack 6.0.23.0) |
 | Test plan | 180 BTL tests (ANSI/ASHRAE 135.1-2023) selected for the B-LSC profile |
-| Result | **96 PASS · 1 FAIL · 0 ERROR · 83 SKIP** |
+| Result | **96 PASS · 9 FAIL · 0 ERROR · 75 SKIP** |
 
 **Judged BTL-clean on BACnet/IP, with a star**: no failure or error is the
 example's own fault, every other failure is tracked, and every skipped test has
@@ -27,7 +27,7 @@ Life Safety Point objects, intrinsic life-safety alarming), so the test plan
 grew from 159 to 180 tests (one more once Analog Input 1's Out_Of_Service
 became writable).
 
-**Measured coverage:** 97 of the 180 selected tests ran (96 passed, 1 failed).
+**Measured coverage:** 105 of the 180 selected tests ran (96 passed, 9 failed). Eight of the failures are one test-script problem, not this device: the "no space for a subscription" test (9.10.2.3) fills Analog Input 1's subscription table and never cancels, so the SubscribeCOV tests that run after it are refused for lack of space (tracked). The ninth is the already-tracked 9.9.2.2 script. (The earlier 1 FAIL / 83 SKIP figures below the next sentence are from 2026-10-27.)
 Of the 83 skipped, 33 wait on a test-tool or test-script fix (tracked), 28 need
 an operator, 18 do not apply to this device (no Event Enrollment object, no
 writable array, no restricted-range write, no analog
