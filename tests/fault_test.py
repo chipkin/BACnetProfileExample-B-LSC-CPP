@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CC0-1.0
 # Public-domain example code (CC0) - see ../LICENSE.
-"""B-LSC Wire Test - Failure Mode: the smoke detector develops a fault.
+"""B-LSC Wire Test - When it fails: the smoke detector develops a fault.
 
     python3 tests/fault_test.py [--exe build/BACnetExampleBLSC] [--port 47835]
 
 A detector whose head is pulled off its base can no longer see smoke. The Life Safety Point's
 FAULT_LIFE_SAFETY fault algorithm (135-2024 cl. 13.4, applied per cl. 12.15) turns that into a
 fault the operator is told about: Reliability MULTI_STATE_FAULT, Status_Flags FAULT, Event_State
-FAULT, and a to-fault notification (priority 50) to the workstation. The SIMULATION test control
+FAULT, and a to-fault notification (priority 50) to the workstation. The simulation test control
 channel pulls the head.
 
   1. The workstation announces itself; the detector faults.
@@ -36,7 +36,7 @@ def run(workstation, args):
     # --- 1-2. The fault -----------------------------------------------------------------
     mark = workstation.mark()
     reply = setup.detector(args, "fault")
-    record("SIMULATION: the detector's head is pulled off its base (test control channel)", reply == "ok",
+    record("simulation: the detector's head is pulled off its base (test control channel)", reply == "ok",
            f"reply {reply!r}")
     to_fault = workstation.wait_for_notification(
         setup.notification_from(setup.AMBER, ALARM.NOTIFY_TYPE_ALARM, ALARM.EVENT_STATE_FAULT),
@@ -72,14 +72,14 @@ def run(workstation, args):
 
     # --- 4. An operator cannot clear a detector fault -------------------------------------
     answer = setup.life_safety_operation(workstation, args, wiretest.services.LIFE_SAFETY_OPERATION_RESET_FAULT, setup.AMBER)
-    record("Failure Mode: RESET_FAULT while the detector is faulty -> OBJECT / INVALID_OPERATION_IN_THIS_STATE",
+    record("When it fails: RESET_FAULT while the detector is faulty -> OBJECT / INVALID_OPERATION_IN_THIS_STATE",
            answer.error == (wiretest.ERROR_CLASS_OBJECT, wiretest.ERROR_CODE_INVALID_OPERATION_IN_THIS_STATE),
            answer.describe())
 
     # --- 5. Repaired ---------------------------------------------------------------------
     mark = workstation.mark()
     reply = setup.detector(args, "quiet")
-    record("SIMULATION: the head goes back on its base", reply == "ok", f"reply {reply!r}")
+    record("simulation: the head goes back on its base", reply == "ok", f"reply {reply!r}")
     to_normal = workstation.wait_for_notification(
         setup.notification_from(setup.AMBER, ALARM.NOTIFY_TYPE_ALARM, ALARM.EVENT_STATE_NORMAL),
         setup.NOTIFICATION_WAIT, mark)

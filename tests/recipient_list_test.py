@@ -67,7 +67,7 @@ def run(workstation, args):
 
     mark = workstation.mark()
     reply = setup.detector(args, "smoke")
-    record("SIMULATION: smoke in front of the detector (test control channel)", reply == "ok", f"reply {reply!r}")
+    record("simulation: smoke in front of the detector (test control channel)", reply == "ok", f"reply {reply!r}")
     alarm = workstation.wait_for_notification(
         setup.notification_from(setup.AMBER, ALARM.NOTIFY_TYPE_ALARM, ALARM.EVENT_STATE_LIFE_SAFETY_ALARM),
         setup.NOTIFICATION_WAIT, mark)

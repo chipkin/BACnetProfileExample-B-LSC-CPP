@@ -10,13 +10,12 @@ see [README.md](../README.md).
 > `CHANGE ALL OF THIS BEFORE YOU SHIP` block at the top of `main.cpp`. The
 > example has **not** been submitted for BTL certification.
 
-> **Status at stack `6.x` @ `1e7dffe2b`.** The example is Profile-functional:
+> **Status at stack `6.x` @ `1e7dffe2b`.** The example does what a B-LSC is for:
 > a simulated smoke detector drives Life Safety Point 1 ("Amber") and Life
 > Safety Zone 1 ("Azure") to alarm, the alarms go confirmed to the operator
 > workstation (Device 389107), and LifeSafetyOperation silences and resets
 > them - each step proved by the Wire Tests. Still missing: Zone 1's
-> `Zone_Members` is always empty (no customer setter,
-> [chipkin/cas-bacnet-stack#2036](https://github.com/chipkin/cas-bacnet-stack/issues/2036)).
+> `Zone_Members` is always empty (the stack's API cannot set it; stack #2036).
 > See [TODO.md](../TODO.md).
 
 ## 1. Product description
@@ -42,7 +41,7 @@ also answers ReadProperty / ReadPropertyMultiple, accepts WriteProperty /
 WritePropertyMultiple and SubscribeCOV, synchronises its clock, and handles
 DeviceCommunicationControl and ReinitializeDevice. It is a tutorial for
 implementers of the B-LSC profile, and it documents - rather than hides - the
-one thing the customer interface cannot yet deliver (see the callout above).
+one thing the stack's API cannot yet deliver (see the callout above).
 
 ## 2. BACnet standardized device profile (Annex L)
 
@@ -59,9 +58,9 @@ this document.
 | BIBB | Description |
 |---|---|
 | DS-RP-B | Data Sharing - ReadProperty - B |
-| DS-RPM-B | Data Sharing - ReadPropertyMultiple - B |
+| DS-RPM-B | Data Sharing - ReadPropertyMultiple - B (beyond the profile) |
 | DS-WP-B | Data Sharing - WriteProperty - B |
-| DS-WPM-B | Data Sharing - WritePropertyMultiple - B |
+| DS-WPM-B | Data Sharing - WritePropertyMultiple - B (beyond the profile) |
 | DS-COV-B | Data Sharing - COV - B |
 | AE-LS-B | Alarm and Event - Life Safety - B |
 | AE-ACK-B | Alarm and Event - ACK - B |
@@ -70,16 +69,18 @@ this document.
 | DM-DDB-B | Device Management - Dynamic Device Binding - B |
 | DM-DOB-B | Device Management - Dynamic Object Binding - B |
 | DM-DCC-B | Device Management - Device Communication Control - B |
-| DM-TS-B | Device Management - Time Synchronization - B |
-| DM-UTC-B | Device Management - UTC Time Synchronization - B |
-| DM-RD-B | Device Management - Reinitialize Device - B |
+| DM-TS-B | Device Management - Time Synchronization - B (beyond the profile) |
+| DM-UTC-B | Device Management - UTC Time Synchronization - B (beyond the profile) |
+| DM-RD-B | Device Management - Reinitialize Device - B (beyond the profile) |
 
 No other BIBBs are supported. In particular this device does **not** support
 scheduling (SCHED-*), trending (T-*), access control (any AC-*/ACC-*), or
 routing/gateway BIBBs. The Annex L.5 table's B-LSC column is DS-RP-B, DS-WP-B,
 DS-COV-B, AE-LS-B, AE-ACK-B, AE-INFO-B, DM-DDB-A,B, DM-DOB-B and DM-DCC-B;
-DS-RPM-B, DS-WPM-B, DM-TS-B, DM-UTC-B and DM-RD-B are kept from the B-AAC base
-this example was seeded from. AE-LS-B's LifeSafetyOperation (Execute, 135-2024
+DS-RPM-B, DS-WPM-B, DM-TS-B, DM-UTC-B and DM-RD-B are beyond the profile: a
+B-LSC device may offer them, and this one does. The stack's
+`STACK_OPTION_PROFILE_B_LSC` preset does not compile DM-TS-B, DM-UTC-B or
+DM-RD-B in (README "Build" lists the options to add). AE-LS-B's LifeSafetyOperation (Execute, 135-2024
 K.2.13: "able to process silence and reset operations on its life safety
 objects") is executed - see section 4.
 
@@ -124,9 +125,9 @@ transition. The list is writable (a management station can redirect the
 alarms; a written list lasts until the example restarts). `Number_Of_APDU_Retries` is 3, so an unanswered notification is
 sent again.
 
-**LifeSafetyOperation** needs `STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION`, the
-stack's documented public toggle (not part of the `STACK_OPTION_TARGET_FULL`
-preset). `CMakeLists.txt` defines it for a SOURCE build; a prebuilt STATIC/DLL
+**LifeSafetyOperation** needs `STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION`. The
+stack's default full build and its `STACK_OPTION_PROFILE_B_LSC` preset define
+it, and `CMakeLists.txt` defines it for a SOURCE build; a prebuilt STATIC/DLL
 library must be built with it (README "Build"). A RESET of an object that is
 not latched in alarm, or whose detector still sees smoke, and every
 RESET_FAULT, are refused with `OBJECT` / `INVALID_OPERATION_IN_THIS_STATE`
@@ -139,14 +140,13 @@ Any other confirmed service is rejected.
 
 Segmentation is **supported in both directions**
 (`Segmentation_Supported` = `segmented-both`), by the stack: at `6.x` @
-`1e7dffe2b` the customer build compiles `STACK_OPTION_SEGMENTATION` in (stack
-#2992), and this example keeps the stack's defaults for `Max_Segments_Accepted`
+`1e7dffe2b` the stack's default build compiles `STACK_OPTION_SEGMENTATION` in,
+and this example keeps the stack's defaults for `Max_Segments_Accepted`
 and `APDU_Segment_Timeout`. Table 12-13 footnote 1: "These properties are
 required if, and shall be present only if, segmentation of any kind is
 supported" - they are not rows in section 11 because its generator lists only
 unconditionally required properties. `Max_APDU_Length_Accepted` is 1476 octets,
-the BACnet/IP maximum. (At the previous pin, `abd4cee1`, this example answered
-`no-segmentation`.)
+the BACnet/IP maximum.
 
 ## 6. Standard object types supported
 
@@ -169,7 +169,7 @@ No object is dynamically creatable or deletable.
 Every object in this table was added with the documented, exported
 `BACnetStack_AddObject` pattern and, at `6.x` @ `1e7dffe2b`, serves every
 property it lists. Life Safety Zone 1's `Zone_Members` reads as an empty list:
-the customer interface cannot set it (see the callout at the top).
+the stack's API cannot set it (see the callout at the top).
 
 The device instance is configurable at start-up with `--deviceID`, and the
 Device's Object_Name with `--deviceName` (BACnet requires both to be
@@ -278,7 +278,7 @@ Every object this example creates, and every REQUIRED property of each (per ANSI
 | State_Text *(optional, enabled)* | BACnetARRAY[N] of CharacterString | app | no |
 | Property_List | BACnetARRAY[N] of BACnetPropertyIdentifier | stack | no |
 
-### Analog Output 1 "Chartreuse" - F-OUTPUTS (canonical: B-SA). commandable; 16-slot Priority_Array, Relinquish_Default 20.0 C, served by GetPropertyReal. Present_Value, Priority_Array and Current_Command_Priority are resolved by the stack from the priority array
+### Analog Output 1 "Chartreuse" - commandable; 16-slot Priority_Array, Relinquish_Default 20.0 C, served by GetPropertyReal. Present_Value, Priority_Array and Current_Command_Priority are resolved by the stack from the priority array
 
 | Property | Datatype | Served by | Writable |
 |---|---|---|:---:|
@@ -295,7 +295,7 @@ Every object this example creates, and every REQUIRED property of each (per ANSI
 | Property_List | BACnetARRAY[N] of BACnetPropertyIdentifier | stack | no |
 | Current_Command_Priority | BACnetOptionalUnsigned | stack | no |
 
-### Binary Output 1 "Fuchsia" - F-OUTPUTS. commandable; 16-slot Priority_Array, Relinquish_Default inactive, served by GetPropertyEnumerated
+### Binary Output 1 "Fuchsia" - commandable; 16-slot Priority_Array, Relinquish_Default inactive, served by GetPropertyEnumerated
 
 | Property | Datatype | Served by | Writable |
 |---|---|---|:---:|
@@ -312,7 +312,7 @@ Every object this example creates, and every REQUIRED property of each (per ANSI
 | Property_List | BACnetARRAY[N] of BACnetPropertyIdentifier | stack | no |
 | Current_Command_Priority | BACnetOptionalUnsigned | stack | no |
 
-### Multi-state Output 1 "Indigo" - F-OUTPUTS. commandable; 16-slot Priority_Array, Relinquish_Default state 1 of 3, served by GetPropertyUnsignedInteger
+### Multi-state Output 1 "Indigo" - commandable; 16-slot Priority_Array, Relinquish_Default state 1 of 3, served by GetPropertyUnsignedInteger
 
 | Property | Datatype | Served by | Writable |
 |---|---|---|:---:|
@@ -329,7 +329,7 @@ Every object this example creates, and every REQUIRED property of each (per ANSI
 | Property_List | BACnetARRAY[N] of BACnetPropertyIdentifier | stack | no |
 | Current_Command_Priority | BACnetOptionalUnsigned | stack | no |
 
-### Life Safety Point 1 "Amber" - The smoke detector. F-LIFESAFETY / F-ALARM-LS (canonical: B-LSC). Tracking_Value follows the SIMULATED detector (main.cpp section 1b: quiet(0) / alarm(2) / fault(3)); Present_Value LATCHES alarm until a LifeSafetyOperation RESET, which is refused (OBJECT / INVALID_OPERATION_IN_THIS_STATE) while the detector still sees smoke or when nothing is latched; a fault follows the detector and is not latched. Present_Value and Tracking_Value are read-only (Table 12-18). Silenced and Operation_Expected (SILENCE while sounding, RESET once silenced) follow LifeSafetyOperation. Reliability is served by the stack: this example's callback supplies the first stage (cl. 13.2.2.2, hardware - always no-fault-detected here) and the stack's FAULT_LIFE_SAFETY algorithm the second (MULTI_STATE_FAULT while Present_Value is fault). Mode is required-writable and accepted unconditionally (no customer-facing Accepted_Modes setter exists - see the file header); Accepted_Modes is therefore accepted at the stack's generic default. Event_State is NOT actually a stack default here - it is genuinely computed by the CHANGE_OF_LIFE_SAFETY and FAULT_LIFE_SAFETY algorithms this example arms; it is marked accepted only because the stack's generic property profile does not know an algorithm was armed (same convention as B-AAC's Diamond). Present_Value is also DS-COV-B subscribable
+### Life Safety Point 1 "Amber" - The smoke detector. Tracking_Value follows the simulated detector (main.cpp section 3: quiet(0) / alarm(2) / fault(3)); Present_Value LATCHES alarm until a LifeSafetyOperation RESET, which is refused (OBJECT / INVALID_OPERATION_IN_THIS_STATE) while the detector still sees smoke or when nothing is latched; a fault follows the detector and is not latched. Present_Value and Tracking_Value are read-only (Table 12-18). Silenced and Operation_Expected (SILENCE while sounding, RESET once silenced) follow LifeSafetyOperation. Reliability is served by the stack: this example's callback supplies the first stage (cl. 13.2.2.2, hardware - always no-fault-detected here) and the stack's FAULT_LIFE_SAFETY algorithm the second (MULTI_STATE_FAULT while Present_Value is fault). Mode is required-writable and accepted unconditionally (the stack's API has no Accepted_Modes setter - see the main.cpp file header); Accepted_Modes is therefore accepted at the stack's generic default. Present_Value is also DS-COV-B subscribable
 
 | Property | Datatype | Served by | Writable |
 |---|---|---|:---:|
@@ -348,7 +348,7 @@ Every object this example creates, and every REQUIRED property of each (per ANSI
 | Operation_Expected | BACnetLifeSafetyOperation | app | no |
 | Property_List | BACnetARRAY[N] of BACnetPropertyIdentifier | stack | no |
 
-### Life Safety Zone 1 "Azure" - The smoke detector's zone. F-LIFESAFETY / F-ALARM-LS. Rolls up Life Safety Point 1 (Amber): takes its detector reading, latches alarm the same way, and a LifeSafetyOperation addressed to the zone also operates Amber. Event_State is genuinely computed (the same two algorithms are armed on Azure), marked accepted for the same generator-limitation reason. Reliability as Amber's. Zone_Members (cl. 12.16.26, required, BACnetLIST of BACnetDeviceObjectReference) should list Amber but reads as an empty list at 1e7dffe2b: the stack serves it, but only the test-tool BACnetStackTestTool_SetLifeSafetyZoneMembers can fill it, and the series does not use the test-tool interface. [KNOWN GAP] in tests/life_safety_test.py; see TODO.md and stack #2036 (open)
+### Life Safety Zone 1 "Azure" - The smoke detector's zone. Rolls up Life Safety Point 1 (Amber): takes its detector reading, latches alarm the same way, and a LifeSafetyOperation addressed to the zone also operates Amber. Reliability as Amber's. Zone_Members (cl. 12.16.26, required, BACnetLIST of BACnetDeviceObjectReference) should list Amber but reads as an empty list: the stack serves it, and its API has no call that fills it. [KNOWN GAP] in tests/life_safety_test.py; see TODO.md item 1 (stack #2036)
 
 | Property | Datatype | Served by | Writable |
 |---|---|---|:---:|
@@ -368,7 +368,7 @@ Every object this example creates, and every REQUIRED property of each (per ANSI
 | Zone_Members | BACnetLIST of BACnetDeviceObjectReference | stack default, accepted (None known - a read fails with `unknown-property` or an empt) | no |
 | Property_List | BACnetARRAY[N] of BACnetPropertyIdentifier | stack | no |
 
-### Notification Class 1 "Crimson" - Priority, Ack_Required and Recipient_List are NOT stack DEFAULTS - they are genuinely populated, by BACnetStack_AddNotificationClassObject (Priority, Ack_Required) and BACnetStack_AddRecipientToNotificationClass (Recipient_List) at start-up. They are marked accepted only because the stack's generic per-type property profile does not know about this object-specific host-configuration API and so cannot credit them as stack-served. Routes Amber's and Azure's CHANGE_OF_LIFE_SAFETY / fault notifications, CONFIRMED, to one recipient named by DEVICE instance: 389107, the operator workstation (the stack resolves its address from its I-Am). Recipient_List is WRITABLE (BACnetStack_SetPropertyWritable): the seeded entry is the default; a read-only list would have to be the single unconfirmed local-broadcast entry of cl. 12.21. A written list lasts until the example restarts
+### Notification Class 1 "Crimson" - Priority, Ack_Required and Recipient_List are NOT stack DEFAULTS - they are genuinely populated, by BACnetStack_AddNotificationClassObject (Priority, Ack_Required) and BACnetStack_AddRecipientToNotificationClass (Recipient_List) at start-up. Routes Amber's and Azure's CHANGE_OF_LIFE_SAFETY / fault notifications, CONFIRMED, to one recipient named by DEVICE instance: 389107, the operator workstation (the stack resolves its address from its I-Am). Recipient_List is WRITABLE (BACnetStack_SetPropertyWritable): the seeded entry is the default; a read-only list would have to be the single unconfirmed local-broadcast entry of cl. 12.21. A written list lasts until the example restarts
 
 | Property | Datatype | Served by | Writable |
 |---|---|---|:---:|
@@ -399,9 +399,9 @@ Every object this example creates, and every REQUIRED property of each (per ANSI
 
 **Reading the Life Safety Point/Zone rows above:** `app` in `docs/objects.json`
 lists the `GetProperty*`/`SetProperty*` callback that exists in `main.cpp` for
-each property. Up to stack `abd4cee1` the stack answered `unknown-object` before
-reaching those callbacks; from `64b2cfac5` on they are reached, and the discovery
-Wire Test reads every listed property of both objects.
+each property. The stack passes every Life Safety Point/Zone property to those
+callbacks, and the discovery Wire Test reads every listed property of both
+objects.
 
 ## 12. References
 
@@ -412,5 +412,3 @@ Wire Test reads every listed property of both objects.
 - [TUTORIAL.md](../TUTORIAL.md) - how to extend it, and how to keep this
   document honest when you do.
 - [TODO.md](../TODO.md) - the engineering detail behind the callout above.
-- [chipkin/cas-bacnet-stack#2036](https://github.com/chipkin/cas-bacnet-stack/issues/2036) -
-  the open stack issue for customer Life Safety exports (Zone_Members).

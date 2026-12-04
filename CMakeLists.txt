@@ -66,13 +66,15 @@ add_subdirectory("${CAS_STACK_DIR}/adapters/cpp" cas-bacnet-stack-adapter)
 
 # --- LifeSafetyOperation (AE-LS-B) ------------------------------------------
 # AE-LS-B executes LifeSafetyOperation (135-2024 K.2.13). The stack compiles that
-# service only when STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION is defined - its
-# documented public toggle (CASBACnetStackOptions.h: "Customer firmware opts in by
-# defining STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION explicitly"); the default
-# STACK_OPTION_TARGET_FULL preset leaves it off. In SOURCE mode the stack's .cpp
-# files are compiled here, so define it on the adapter target. In STATIC / DLL
-# mode the prebuilt library must have been built with it, e.g. on Windows:
-#     CL=-DSTACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION tools/build-stack-static.sh <this repo>
+# service only when STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION is defined. The
+# stack's default full build and its STACK_OPTION_PROFILE_B_LSC preset both
+# define it; this example defines it on the adapter target as well (SOURCE mode
+# compiles the stack's .cpp files here), so the service is there whatever the
+# stack's other options are. A product built with a smaller preset should start
+# from STACK_OPTION_PROFILE_B_LSC, plus the options README.md "Build" lists for
+# the services this example offers beyond B-LSC:
+#     https://bacnetstack.com/documentation/configuration/presets/
+# In STATIC / DLL mode the prebuilt library must have been built with it.
 # Without it main() stops at start-up ("Failed to enable the LifeSafetyOperation
 # service") instead of advertising a service it cannot execute.
 if(CAS_BACNET_STACK_LINK STREQUAL "SOURCE")
@@ -87,9 +89,9 @@ set(COMMON_SOURCES
     "${EXAMPLES_COMMON_DIR}/CASExampleHelper.cpp"
     "${EXAMPLES_COMMON_DIR}/SimpleUDP.cpp")
 
-# --- SIMULATION (not part of a real product) ---------------------------------
-# simulation/SimulationControl.cpp is the Wire Tests' loopback-only back door to
-# the simulated smoke detector (main.cpp section 1b). It is off unless
+# --- Simulation (not part of a real product) ---------------------------------
+# simulation/SimulationControl.cpp is the Wire Tests' loopback-only control channel
+# to the simulated smoke detector (main.cpp section 3). It is off unless
 # BLSC_SIMULATION_CONTROL_PORT is set. A real product deletes it.
 set(SIMULATION_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/simulation/SimulationControl.cpp")

@@ -9,7 +9,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Updated to CAS BACnet Stack 6.x `83e04a2d` (6.1.2, 2026-12-02).
+- Updated to CAS BACnet Stack 6.x `83e04a2d` (6.1.2, 2026-12-02). Its
+  life-safety fixes (RESET_ALARM clears a latched point; a zone reports its
+  members in alarm or fault) are in the stack's own Life Safety Point/Zone
+  handling, which this example does not use, so they change nothing here;
+  Zone_Members (stack #2036) is still a gap. At 6.1.2 the stack's default build
+  and the `STACK_OPTION_PROFILE_B_LSC` preset compile LifeSafetyOperation in;
+  `CMakeLists.txt` still defines it.
+- **Services beyond the profile are marked** (#6): ReadPropertyMultiple,
+  WritePropertyMultiple, Time/UTCTimeSynchronization and ReinitializeDevice
+  are not in B-LSC. README, PICS and `EnableServices()` in `main.cpp` now say
+  so. The README "Build" section names the options a build with the 6.1.2
+  `STACK_OPTION_PROFILE_B_LSC` preset needs for them
+  (`STACK_OPTION_DM_RD_REINITIALIZE_DEVICE`, `STACK_OPTION_TIME_SYNCHRONIZATION`)
+  and the object types to add; without them the example stops at start-up, and
+  the error message now names the missing option. What the example does is
+  unchanged.
+- **README in the series order** (#6): "What is the B-LSC profile?", the
+  device, the scenario (with what is simulated, and alarming, under it), what
+  the example supports (BIBBs, services, object types), the rest. Verify's
+  refused RESET is its own step.
+- **Links to the stack documentation on bacnetstack.com** (#6): the B-LSC and
+  B-ALSC profile pages, every BIBB in the table, building the examples and
+  presets (with what `STACK_OPTION_PROFILE_B_LSC` leaves out), troubleshooting
+  and debug logging, the new-device checklist, object types, serving property
+  values, the property callbacks, the Network Port, the `BACnetStack_Tick()`
+  lifecycle, DeviceCommunicationControl, ReinitializeDevice, COV and alarms,
+  acting as a client and the device clock. The README's "What is BACnet?" now
+  points to the BACnet primer.
+- **The profile example table** links each profile to its bacnetstack.com page,
+  and names the stack issues blocked examples wait on without linking them.
+- **`main.cpp`** (#6): sections are numbered 1 to 11 by what they do (the old 1,
+  1b, 2, 2b-2d and 3), and are named after what they do in this profile, not the
+  example they came from. main() is about 110 lines: the setup steps are named
+  functions in section 10 (`RegisterCallbacks()`, `EnableServices()`,
+  `AddSensorOutputAndLifeSafetyObjects()`, `ConfigureLifeSafetyAlarming()`, ...)
+  and the main loop's work is `RestartIfDue()` and `HandleKey()`. The stack
+  calls and their order are unchanged. The property callback section is a short
+  summary with a link, and the DeviceCommunicationControl section says what an
+  unset `errorCode` sends at 6.1.2.
+- **Plain words, no internal material** (#6): feature tags (F-REINIT,
+  F-OUTPUTS, F-LIFESAFETY, ...), "canonical" copy notes, history notes, internal
+  stack file names, private stack issue links, and undefined terms ("Peer",
+  "Failure Mode", "Profile Function", "BACnet Surface", "Simulation", "Stack
+  Pin") are gone from the code, README, TUTORIAL, PICS, `docs/objects.json`,
+  TODO and the Wire Tests. Where the code came from is in AGENTS.md. TODO.md
+  lists only open items. `docs/plan.md` (a stub) is removed.
+
+### Fixed
+
+- `main.cpp` said it enabled "the services a B-LSC must execute" but also
+  enabled five beyond the profile, and cited an internal runbook and stack
+  issue (#6).
+- `main.cpp` pointed to files and a README heading that do not exist
+  (`docs/menu-keys.md`, `docs/colour-table.md`,
+  `docs/deferred-restart-adoption.md`, README "The scenario"); TODO.md pointed to
+  the series' `docs/GLOSSARY.md` (#6).
+- DeviceCommunicationControl and ReinitializeDevice share one password check
+  (`PasswordAccepted()`); DeviceCommunicationControl had its own loop.
+- The Network Port's `APDU_Length` branch in `GetPropertyUnsignedInteger` is
+  removed: the stack answers that property itself for a BACnet/IP port.
+- The TUTORIAL said a forgotten `Object_Name` reads "undefined"; at 6.1.2 it
+  reads `"Object <type>,<instance>"`.
+- A failed `BACnetStack_UpdateValue` or start-up Who-Is now prints a warning
+  instead of being ignored.
 
 ## [1.3.1] - 2026-11-02
 

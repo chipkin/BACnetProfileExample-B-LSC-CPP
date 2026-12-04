@@ -5,23 +5,23 @@
 
     python3 tests/life_safety_test.py [--exe build/BACnetExampleBLSC] [--port 47835]
 
-The Profile Function (135-2024 L.5.2): "A B-LSC device performs life safety alarm detection
+What a B-LSC is for (135-2024 L.5.2): "A B-LSC device performs life safety alarm detection
 and control. It supports life safety objects." - "Generation of alarm / event notifications,
 including life safety alarms and the ability to direct them to recipients", "Execution of all
 forms of life safety operations", "Maintain a list of unacknowledged alarms / events",
-"Notifying other recipients that the acknowledgment has been received". The Peer is a Python
+"Notifying other recipients that the acknowledgment has been received". The client is a Python
 operator workstation (wiretest.Workstation) that is Device 389107.
 
   0. Controls: nothing is in alarm, no client can write the detector's Present_Value, and
      nothing reaches the workstation before smoke.
   1. The workstation announces itself (I-Am). A second workstation that is not Device 389107
      listens too.
-  2. Smoke (SIMULATION, the test control channel). Life Safety Point 1 (the detector) and Life
+  2. Smoke (simulation, the test control channel). Life Safety Point 1 (the detector) and Life
      Safety Zone 1 go to alarm; each sends the workstation a ConfirmedEventNotification:
      CHANGE_OF_LIFE_SAFETY, normal -> LIFE_SAFETY_ALARM, ack required, priority 100. The second
      workstation hears nothing.
   3. GetEventInformation lists both, to-offnormal unacknowledged.
-  4. Failure Mode (cl. 13.13.2): RESET while the detector still sees smoke is refused with
+  4. When it fails (cl. 13.13.2): RESET while the detector still sees smoke is refused with
      OBJECT / INVALID_OPERATION_IN_THIS_STATE, and the alarm stays latched.
   5. SILENCE: Silenced reads all-silenced; Operation_Expected moves from SILENCE to RESET.
   6. AcknowledgeAlarm for the point: SimpleACK, Acked_Transitions set, ACK_NOTIFICATION arrives.
@@ -29,7 +29,7 @@ operator workstation (wiretest.Workstation) that is Device 389107.
      and no return to normal is notified.
   8. RESET the point: Present_Value quiet, the to-normal notification arrives (ack required,
      priority 200). RESET with no object (all applicable objects) resets the zone the same way.
-  9. Failure Modes: a RESET of a point that is no longer latched is refused; the zone's alarm,
+  9. When it fails: a RESET of a point that is no longer latched is refused; the zone's alarm,
      never acknowledged, stays in GetEventInformation's list.
 """
 import struct
@@ -82,7 +82,7 @@ def run(workstation, bystander, args):
     wiretest.known_gap("Life Safety Zone 1's Zone_Members lists Life Safety Point 1, the member it rolls up",
                        zone_members.value_octets is not None and
                        struct.pack(">I", (setup.AMBER[0] << 22) | setup.AMBER[1]) in zone_members.value_octets,
-                       "stack #2036: no customer-interface setter for Zone_Members (TODO.md 1); "
+                       "stack #2036: the stack's API cannot set Zone_Members (TODO.md 1); "
                        f"read {zone_members.describe()}")
 
     # --- 1. The workstation announces itself ------------------------------------------
@@ -94,7 +94,7 @@ def run(workstation, bystander, args):
     # --- 2. Smoke ------------------------------------------------------------------------
     mark = workstation.mark()
     reply = setup.detector(args, "smoke")
-    record("SIMULATION: the detector sees smoke (test control channel)", reply == "ok", f"reply {reply!r}")
+    record("simulation: the detector sees smoke (test control channel)", reply == "ok", f"reply {reply!r}")
     point_alarm = workstation.wait_for_notification(
         setup.notification_from(setup.AMBER, ALARM.NOTIFY_TYPE_ALARM, LIFE_SAFETY_ALARM), setup.NOTIFICATION_WAIT, mark)
     if not check_alarm(point_alarm, setup.AMBER, "Life Safety Point 1"):
@@ -125,9 +125,9 @@ def run(workstation, bystander, args):
                entry["acked_transitions"] == [False, True, True],
                setup.describe_summary(entry) if summaries is not None else answer.describe())
 
-    # --- 4. Failure Mode: reset while the smoke is still there ---------------------------
+    # --- 4. When it fails: reset while the smoke is still there ---------------------------
     answer = setup.life_safety_operation(workstation, args, wiretest.services.LIFE_SAFETY_OPERATION_RESET, setup.AMBER)
-    record("Failure Mode: RESET while the detector still sees smoke -> OBJECT / INVALID_OPERATION_IN_THIS_STATE",
+    record("When it fails: RESET while the detector still sees smoke -> OBJECT / INVALID_OPERATION_IN_THIS_STATE",
            answer.error == (wiretest.ERROR_CLASS_OBJECT, wiretest.ERROR_CODE_INVALID_OPERATION_IN_THIS_STATE),
            answer.describe())
     value = setup.read(workstation, args, setup.AMBER, wiretest.PROPERTY_PRESENT_VALUE)
@@ -158,7 +158,7 @@ def run(workstation, bystander, args):
     # --- 7. The smoke clears; the latch holds --------------------------------------------
     mark = workstation.mark()
     reply = setup.detector(args, "quiet")
-    record("SIMULATION: the smoke clears", reply == "ok", f"reply {reply!r}")
+    record("simulation: the smoke clears", reply == "ok", f"reply {reply!r}")
     tracking = setup.read(workstation, args, setup.AMBER, wiretest.PROPERTY_TRACKING_VALUE)
     value = setup.read(workstation, args, setup.AMBER, wiretest.PROPERTY_PRESENT_VALUE)
     event_state = setup.read(workstation, args, setup.AMBER, ALARM.PROPERTY_EVENT_STATE)
@@ -199,14 +199,14 @@ def run(workstation, bystander, args):
     record("The workstation receives the zone's return to normal", zone_normal is not None,
            setup.waited(zone_normal))
 
-    # --- 9. Failure Modes: nothing to reset; an alarm nobody acknowledged ----------------
+    # --- 9. When it fails: nothing to reset; an alarm nobody acknowledged ----------------
     answer = setup.life_safety_operation(workstation, args, wiretest.services.LIFE_SAFETY_OPERATION_RESET, setup.AMBER)
-    record("Failure Mode: RESET of a point that is not latched -> OBJECT / INVALID_OPERATION_IN_THIS_STATE",
+    record("When it fails: RESET of a point that is not latched -> OBJECT / INVALID_OPERATION_IN_THIS_STATE",
            answer.error == (wiretest.ERROR_CLASS_OBJECT, wiretest.ERROR_CODE_INVALID_OPERATION_IN_THIS_STATE),
            answer.describe())
     summaries, _, answer = setup.get_event_information(workstation, args)
     zone = setup.summary_for(summaries, setup.AZURE)
-    record("Failure Mode: the zone's alarm was never acknowledged, so GetEventInformation still lists it "
+    record("When it fails: the zone's alarm was never acknowledged, so GetEventInformation still lists it "
            "(normal, to-offnormal and to-normal unacknowledged)",
            zone is not None and zone["event_state"] == ALARM.EVENT_STATE_NORMAL and
            zone["acked_transitions"] == [False, True, False],
