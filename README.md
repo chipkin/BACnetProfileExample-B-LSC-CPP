@@ -20,7 +20,7 @@ sends it, confirmed, to an operator workstation, and lets the operator
 > **Versions:** this document describes **example v1.3.1**, built and
 > verified against the **CAS BACnet Stack** (`submodules/cas-bacnet-stack` @
 > `1e7dffe2b`, reporting **6.0.23**), at **Protocol_Revision 30**, with the
-> vendored `common/` helper at **v3.6.1** and `wiretest/` at **v0.7.0**.
+> vendored `common/` helper at **v3.7.0** and `wiretest/` at **v0.7.0**.
 > Running the example prints the first three - if what it prints disagrees
 > with this line, trust the program and check `CHANGELOG.md`.
 
@@ -172,9 +172,9 @@ offer them; the stack's B-LSC preset does not compile the last three in (see
 | AcknowledgeAlarm | The stack sends the `ACK_NOTIFICATION` (AE-ACK-B). |
 | GetEventInformation | Active and unacknowledged events (AE-INFO-B). |
 | Who-Is / I-Am, Who-Has / I-Have | DM-DDB-A,B / DM-DOB-B. I-Am and Who-Is are also broadcast at start-up. |
-| DeviceCommunicationControl | Enable / disable-initiation, password-gated (DM-DCC-B). |
+| DeviceCommunicationControl | Enable / disable-initiation, checking the password set with `--dcc-password` (DM-DCC-B). |
 | ReinitializeDevice | Cold/warm start; SimpleACKs then actually restarts (DM-RD-B, beyond the profile). |
-| TimeSynchronization / UTCTimeSynchronization | Sets `Local_Date` / `Local_Time` (DM-TS-B / DM-UTC-B, beyond the profile). |
+| TimeSynchronization / UTCTimeSynchronization | Sets the device clock that `Local_Date` / `Local_Time` read (DM-TS-B / DM-UTC-B, beyond the profile). |
 
 More: [DeviceCommunicationControl](https://bacnetstack.com/documentation/using-the-stack/device-communication-control/),
 [ReinitializeDevice](https://bacnetstack.com/documentation/using-the-stack/reinitialize-device/)
@@ -326,7 +326,7 @@ Expected output (captured from a real build, here with `--port 48065`):
 ```
 BACnet B-LSC (Life Safety Controller) Example - C++ v1.3.1
 CAS BACnet Stack version: 6.0.23.0
-Common helper (common/) version: 3.6.1
+Common helper (common/) version: 3.7.0
 FYI: Listening for BACnet/IP on UDP port 48065 (Network Port 1).
 TX 21 bytes to 192.168.3.255:48065 (broadcast) (Network Port 1) - Unconfirmed: I-Am
 TX 8 bytes to 192.168.3.255:48065 (broadcast) (Network Port 1) - Unconfirmed: Who-Is
@@ -362,12 +362,10 @@ firewall. To use a different port, pass `--port` (see below).
 | `--port <n>` | `47808` | UDP port to listen on (BACnet/IP). |
 | `--deviceID <n>` | `389007` | The device's BACnet instance number (BACnet requires this to be configurable). |
 | `--deviceName <text>` | `Chipkin Example B-LSC` | The Device object's `Object_Name`, 1..255 bytes, no control characters. It must be unique across the BACnet internetwork, so give every unit its own (BACnet requires it to be configurable, like the instance). An invalid value prints a warning and keeps the default. |
+| `--dcc-password <string>` | none | Require this password on DeviceCommunicationControl and ReinitializeDevice. Prints a `FYI: ... require a password` line at start-up (never the password). |
 | `--xml` | off | Print every received and sent BACnet message as an indented XML block instead of a one-line summary (very verbose; for protocol debugging). |
 | `--help`, `-h` | - | Show usage and exit. |
 | `--version` | - | Print the example, stack, and `common/` helper versions, then exit. |
-
-The DeviceCommunicationControl / ReinitializeDevice password is not an option:
-it is `DCC_PASSWORD` in `main.cpp` (empty, so any request is accepted).
 
 ### Interactive commands
 
@@ -447,6 +445,7 @@ check fails when the function it checks is removed (see `tests/README.md`).
 | `life_safety_test.py` | **What a B-LSC is for.** Smoke -> latched alarm -> ConfirmedEventNotifications to Device 389107 (and not to a stranger) -> GetEventInformation -> RESET refused while the smoke is there -> SILENCE -> AcknowledgeAlarm + ACK_NOTIFICATION -> smoke clears, the latch holds -> RESET -> return to normal. When it fails: reset refused (twice), an unacknowledged alarm stays listed. Zone_Members: `[KNOWN GAP]`. |
 | `recipient_list_test.py` | Notification Class 1's `Recipient_List` is writable: a written list reads back unchanged and still delivers the alarm. |
 | `out_of_service_test.py` | Analog Input 1's `Out_Of_Service` is writable: `Present_Value` is refused until it is TRUE, then accepted and read back; FALSE returns the sensor reading. |
+| `dcc_test.py` | DeviceCommunicationControl and ReinitializeDevice with `--dcc-password`: a wrong or missing password is refused with PASSWORD_FAILURE, the right one accepted; disable-initiation keeps the controller answering, enable restores it; with no `--dcc-password`, no password is required. |
 | `fault_test.py` | A detector fault -> Reliability `MULTI_STATE_FAULT`, `FAULT` flag and event state, to-fault notification; `RESET_FAULT` refused; repaired -> return to normal. |
 
 Run them all:

@@ -7,8 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`--dcc-password <string>`**: the DeviceCommunicationControl and
+  ReinitializeDevice password, listed in `--help`. With one set, start-up
+  prints that a password is required (never the password).
+- **`tests/dcc_test.py`**: DeviceCommunicationControl and ReinitializeDevice
+  with `--dcc-password` - a wrong or missing password is refused with
+  PASSWORD_FAILURE, the right one accepted; disable-initiation keeps the
+  controller answering, enable restores it; without `--dcc-password` no
+  password is required.
+
 ### Changed
 
+- **DeviceCommunicationControl and ReinitializeDevice check the password with
+  the shared `CASExampleHelper::PasswordMatches()`**; the local
+  `PasswordAccepted()` is removed. The password is no longer a constant in
+  `main.cpp`: it is set with `--dcc-password` (default: none required).
+- **The device clock (DM-TS-B / DM-UTC-B) keeps an offset from the host
+  clock**, as the other examples in the series do: a time synchronization sets
+  the offset, and `Local_Date` / `Local_Time` read the host clock plus the
+  offset, so the clock keeps running after a sync instead of standing still.
+  A wildcard date or time is ignored, and COLDSTART returns to the host clock.
+- **The simulation's console lines start `Simulation:`** (was `SIMULATION:`),
+  as in the rest of the series.
+- `tests/discovery_test.py` describes the Network Port checks instead of
+  citing tracker issue numbers. AGENTS.md's Run line lists `--dcc-password`
+  and `--xml`.
+- `common/` updated to 3.7.0 (shared password check, `--help` hook).
 - Updated to CAS BACnet Stack 6.x `83e04a2d` (6.1.2, 2026-12-02). Its
   life-safety fixes (RESET_ALARM clears a latched point; a zone reports its
   members in alarm or fault) are in the stack's own Life Safety Point/Zone

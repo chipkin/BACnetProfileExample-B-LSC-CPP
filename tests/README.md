@@ -57,6 +57,7 @@ WriteProperty of `Present_Value` is refused.
 | `fault_test.py` | The detector fault. |
 | `recipient_list_test.py` | Notification Class 1's writable Recipient_List: write, read back, deliver. |
 | `out_of_service_test.py` | Analog Input 1's writable Out_Of_Service: Present_Value write refused, then accepted out of service. |
+| `dcc_test.py` | DeviceCommunicationControl and ReinitializeDevice with `--dcc-password`: a wrong or missing password is refused with PASSWORD_FAILURE, the right one accepted; disable-initiation keeps the controller answering, enable restores it; with no `--dcc-password`, no password is required. |
 
 ## `life_safety_test.py` - smoke, silence, acknowledge, reset
 
@@ -134,9 +135,8 @@ WriteProperty of `Present_Value` is refused.
    property identifier for each property that exists within the object".
 4. Network Port 1's **`IP_DNS_Server` (406)**, **`FD_BBMD_Address` (418)** and
    **`FD_Subscription_Lifetime` (419)** are each listed and read as a value: the
-   three reads Explorer 4.23.2.0 found failing at stack 6.0.21 (reported against
-   B-SS-CPP as #20, #21, #22; every example in the series serves the same
-   Network Port).
+   three reads Explorer 4.23.2.0 found failing at stack 6.0.21 (every example
+   in the series serves the same Network Port).
 5. **Device `Database_Revision`** reads 11.
 6. **SubscribeCOV** on Analog Input 1 with an 8-hour lifetime (28800 s) gets a
    SimpleACK (the BTL Test Plan requires 8-hour lifetimes for DS-COV-B, 135.1
@@ -157,10 +157,18 @@ to be configurable (Object_Name must be unique across the internetwork).
    at start-up.
 3. **Limits**: an empty or a 256-byte `--deviceName` prints a warning and keeps
    the default; a 255-byte one is served whole.
-4. **`--help`** lists `--port`, `--deviceID`, `--deviceName` and `--xml`, and not
-   `--dcc-password` (the DeviceCommunicationControl / ReinitializeDevice password
-   is `DCC_PASSWORD` in `main.cpp`); with `--xml` the console shows each frame as
-   an XML block.
+4. **`--help`** lists `--port`, `--deviceID`, `--deviceName`, `--dcc-password`
+   and `--xml`; with `--xml` the console shows each frame as an XML block.
+
+## `dcc_test.py` - DeviceCommunicationControl and ReinitializeDevice with a password
+
+Started with `--dcc-password olive`. **When it fails**: DISABLE_INITIATION with a
+wrong password or none, and ReinitializeDevice with a wrong password, are refused
+with SECURITY / PASSWORD_FAILURE; the deprecated DISABLE is refused with SERVICES /
+SERVICE_REQUEST_DENIED. With the right password, DISABLE_INITIATION is accepted and
+the controller still answers ReadProperty and Who-Is; ENABLE is accepted;
+ReinitializeDevice WARMSTART is accepted and the controller restarts. Started
+without `--dcc-password`, a request with no password is accepted.
 
 ## Results
 

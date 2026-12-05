@@ -75,8 +75,8 @@ and must be able to build it with the two commands above.
 ## Run
 
 ```bash
-./build/BACnetExampleBLSC [--port 47808] [--deviceID 389007] [--deviceName "Chipkin Example B-LSC"]   # Linux/macOS
-.\build\Release\BACnetExampleBLSC.exe [--port 47808] [--deviceID 389007] [--deviceName "Chipkin Example B-LSC"]   # Windows
+./build/BACnetExampleBLSC [--port 47808] [--deviceID 389007] [--deviceName "Chipkin Example B-LSC"] [--dcc-password <string>] [--xml]   # Linux/macOS
+.\build\Release\BACnetExampleBLSC.exe [--port 47808] [--deviceID 389007] [--deviceName "Chipkin Example B-LSC"] [--dcc-password <string>] [--xml]   # Windows
 ```
 
 Interactive keys while running: `h` help, `q` quit, up/down nudge Analog Input 1
@@ -128,9 +128,15 @@ Interactive keys while running: `h` help, `q` quit, up/down nudge Analog Input 1
   resolve `Present_Value`. Writes land via the `SetProperty*` callbacks (value)
   and `SetPropertyNull` (relinquish).
 - DeviceCommunicationControl (DM-DCC-B): the stack runs the enable/disable state
-  machine; the `DeviceCommunicationControl` callback just validates `DCC_PASSWORD`
-  and logs. The deprecated plain `disable` (1) is rejected by the stack at
+  machine; the `DeviceCommunicationControl` callback just checks the
+  `--dcc-password` password (`CASExampleHelper::PasswordMatches`, as
+  `ReinitializeDevice` does; `tests/dcc_test.py` covers both) and logs. The
+  deprecated plain `disable` (1) is rejected by the stack at
   Protocol_Revision >= 20 - only `enable` (0) and `disable-initiation` (2) apply.
+- Device clock (DM-TS-B / DM-UTC-B): the series' clock offset (B-AAC-CPP) -
+  `g_clockOffsetSeconds`, `GetDeviceLocalTm`, `SetSystemTime`,
+  `GetPropertyDate`/`GetPropertyTime`: Local_Date / Local_Time read the host
+  clock plus the offset the last time synchronization set; COLDSTART clears it.
 - Services beyond B-LSC: DS-RPM-B, DS-WPM-B, DM-TS-B, DM-UTC-B and DM-RD-B are
   enabled but not in the B-LSC profile. Keep them marked "beyond the profile" in
   README, PICS and `EnableServices()`. At 6.1.2 the `STACK_OPTION_PROFILE_B_LSC`

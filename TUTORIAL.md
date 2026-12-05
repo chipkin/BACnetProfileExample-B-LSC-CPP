@@ -24,7 +24,7 @@ The example is intentionally linear so it's easy to change.
 `GetPropertyCharString`).
 
 **Change the device identity before you ship** - vendor ID, vendor name,
-model name, description, firmware revision, DCC password and device name are
+model name, description, firmware revision and device name are
 all in the `CHANGE ALL OF THIS BEFORE YOU SHIP` block at the top of
 `main.cpp`, with a per-field comment saying what to change it to and why.
 That block is the authoritative checklist; it is in the source rather than
@@ -34,7 +34,9 @@ checklist for a new device is on bacnetstack.com:
 particular, `DEVICE_NAME` carries its own warning: `Object_Name` must be
 unique across the BACnet internetwork. The name there is only the default:
 each unit takes its own with `--deviceName` at start-up, as it takes its
-instance with `--deviceID`. A real product configures it per unit (a serial
+instance with `--deviceID`, and its DeviceCommunicationControl /
+ReinitializeDevice password with `--dcc-password`. A real product configures
+it per unit (a serial
 number, DIP switches, a config file, or this argument); shipping two units
 with the same `Object_Name` is a spec violation clients will not politely
 ignore.

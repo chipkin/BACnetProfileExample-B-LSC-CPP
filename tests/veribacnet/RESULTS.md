@@ -99,7 +99,6 @@ notification initiation tests, and 9.9.2.4 LifeSafetyOperation with a request
 value the object does not support.
 
 DeviceCommunicationControl and ReinitializeDevice were tested without a
-password: the example ships with none set (the password is a constant in
-`main.cpp`, empty, not a command-line option).
+password: the example was started without `--dcc-password`, so none is required.
 
 No public issue has been opened for any of these.
