@@ -134,7 +134,7 @@ Interactive keys while running: `h` help, `q` quit, up/down nudge Analog Input 1
   deprecated plain `disable` (1) is rejected by the stack at
   Protocol_Revision >= 20 - only `enable` (0) and `disable-initiation` (2) apply.
 - Device clock (DM-TS-B / DM-UTC-B): the series' clock offset (B-AAC-CPP) -
-  `g_clockOffsetSeconds`, `GetDeviceLocalTm`, `SetSystemTime`,
+  common/'s `SetClockOffsetSeconds` / `GetDeviceTime`, `GetDeviceLocalTm`, `SetSystemTime`,
   `GetPropertyDate`/`GetPropertyTime`: Local_Date / Local_Time read the host
   clock plus the offset the last time synchronization set; COLDSTART clears it.
 - Services beyond B-LSC: DS-RPM-B, DS-WPM-B, DM-TS-B, DM-UTC-B and DM-RD-B are

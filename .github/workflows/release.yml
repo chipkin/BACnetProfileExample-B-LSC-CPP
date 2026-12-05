@@ -44,6 +44,9 @@ jobs:
         with:
           submodules: recursive
           token: ${{ secrets.CAS_STACK_PAT || github.token }}
+          # Don't leave the token in .git/config: the job then builds and runs
+          # the pull request's code, which could read it.
+          persist-credentials: false
 
       - name: Stack commit (recorded in metrics.json)
         id: stack
@@ -111,9 +114,9 @@ jobs:
           cat "${{ matrix.metrics }}"
           { echo '### metrics (${{ matrix.os }})'; echo '```json'; cat "${{ matrix.metrics }}"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      # The Wire Tests: a Python operator workstation (the Peer, Device 389107) discovers the life
+      # The Wire Tests: a Python operator workstation (Device 389107) discovers the life
       # safety controller, receives its life-safety alarms from the simulated smoke detector,
-      # silences, acknowledges and resets them, and sees the Failure Modes (reset refused while
+      # silences, acknowledges and resets them, and sees the failure cases (reset refused while
       # smoke is present, a detector fault, an unacknowledged alarm). tests/README.md says what each
       # check proves. Python 3 standard library only.
       - name: Wire Tests (discovery, life-safety alarm handling, detector fault)
