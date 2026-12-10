@@ -17,9 +17,9 @@ sends it, confirmed, to an operator workstation, and lets the operator
 - **[tests/](tests/README.md)** - the [Wire Tests](#wire-tests) that check the
   scenario and each way it fails, from outside the example, over BACnet/IP.
 
-> **Versions:** this document describes **example v1.3.1**, built and
+> **Versions:** this document describes **example v1.4.0**, built and
 > verified against the **CAS BACnet Stack** (`submodules/cas-bacnet-stack` @
-> `1e7dffe2b`, reporting **6.0.23**), at **Protocol_Revision 30**, with the
+> `343774c8d`, reporting **6.3.0**), at **Protocol_Revision 30**, with the
 > vendored `common/` helper at **v3.7.0** and `wiretest/` at **v0.7.0**.
 > Running the example prints the first three - if what it prints disagrees
 > with this line, trust the program and check `CHANGELOG.md`.
@@ -324,8 +324,8 @@ advertise a service it cannot execute.
 Expected output (captured from a real build, here with `--port 48065`):
 
 ```
-BACnet B-LSC (Life Safety Controller) Example - C++ v1.3.1
-CAS BACnet Stack version: 6.0.23.0
+BACnet B-LSC (Life Safety Controller) Example - C++ v1.4.0
+CAS BACnet Stack version: 6.3.0.0
 Common helper (common/) version: 3.7.0
 FYI: Listening for BACnet/IP on UDP port 48065 (Network Port 1).
 TX 21 bytes to 192.168.3.255:48065 (broadcast) (Network Port 1) - Unconfirmed: I-Am
