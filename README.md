@@ -34,7 +34,7 @@ sends it, confirmed, to an operator workstation, and lets the operator
 >   again), so this example holds Amber's and Azure's state itself and `Mode` is
 >   accepted without an `Accepted_Modes` check.
 >
-> Both are still open at stack 6.1.2. The 6.1.2 life-safety fixes (RESET_ALARM
+> Both are still open at stack 6.3.0. The 6.1.2 life-safety fixes (RESET_ALARM
 > clears a latched point; a zone reports its members in alarm or fault) are in
 > the stack's own Life Safety Point/Zone handling, which this example does not
 > use: it keeps its own latch and zone roll-up (`main.cpp` section 2), so they

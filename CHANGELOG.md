@@ -35,7 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   citing tracker issue numbers. AGENTS.md's Run line lists `--dcc-password`
   and `--xml`.
 - `common/` updated to 3.7.0 (shared password check, `--help` hook).
-- Updated to CAS BACnet Stack 6.x `83e04a2d` (6.1.2, 2026-12-02). Its
+- Updated to CAS BACnet Stack 6.x `343774c8` (6.3.0, 2026-12-09). The PICS
+  Firmware Revision is now 6.3.0.0, and the VeriBACnet project (device snapshot,
+  EPICS and IUT description) is re-captured from the 6.3.0 build. Its
   life-safety fixes (RESET_ALARM clears a latched point; a zone reports its
   members in alarm or fault) are in the stack's own Life Safety Point/Zone
   handling, which this example does not use, so they change nothing here;

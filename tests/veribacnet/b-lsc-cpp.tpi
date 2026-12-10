@@ -171,7 +171,7 @@ application-software-version: "1.3.1"
 daylight-savings-status: ?
 description: "Chipkin CAS BACnet Stack example - B-LSC (Life Safety Controller) profile. A SIMULATED smoke detector (Life Safety Point 1) and its zone raise life-safety alarms to an operator workstation, which silences, acknowledges and resets them."
 device-address-binding: ?
-firmware-revision: "6.1.2.0"
+firmware-revision: "6.3.0.0"
 local-date: ?
 local-time: ?
 max-apdu-length-accepted: 1476

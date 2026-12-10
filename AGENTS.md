@@ -109,7 +109,7 @@ Interactive keys while running: `h` help, `q` quit, up/down nudge Analog Input 1
   event notification."
 - LifeSafetyOperation: needs `STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION` (on in
   the stack's default full build and the `STACK_OPTION_PROFILE_B_LSC` preset at
-  6.1.2, and also defined in `CMakeLists.txt` for SOURCE builds; a STATIC/DLL
+  6.3.0, and also defined in `CMakeLists.txt` for SOURCE builds; a STATIC/DLL
   library must be built with it), plus
   `BACnetStack_RegisterCallbackLifeSafetyOperation` and the service enabled. The
   stack checks the named object exists; the callback decides whether the operation
@@ -139,7 +139,7 @@ Interactive keys while running: `h` help, `q` quit, up/down nudge Analog Input 1
   clock plus the offset the last time synchronization set; COLDSTART clears it.
 - Services beyond B-LSC: DS-RPM-B, DS-WPM-B, DM-TS-B, DM-UTC-B and DM-RD-B are
   enabled but not in the B-LSC profile. Keep them marked "beyond the profile" in
-  README, PICS and `EnableServices()`. At 6.1.2 the `STACK_OPTION_PROFILE_B_LSC`
+  README, PICS and `EnableServices()`. At 6.3.0 the `STACK_OPTION_PROFILE_B_LSC`
   preset compiles in only what B-LSC requires, so a preset build also needs
   `STACK_OPTION_DM_RD_REINITIALIZE_DEVICE` and `STACK_OPTION_TIME_SYNCHRONIZATION`
   (README "Build"); RPM/WPM are in every build.
