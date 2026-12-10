@@ -4,7 +4,7 @@
 // =============================================================================
 // BACnet Profile Example - B-LSC (Life Safety Controller) - C++
 //
-// THE PROFILE FUNCTION (ANSI/ASHRAE 135-2024, Annex L.5.2): "A B-LSC device
+// WHAT A B-LSC IS FOR (ANSI/ASHRAE 135-2024, Annex L.5.2): "A B-LSC device
 // performs life safety alarm detection and control. It supports life safety
 // objects." Its Alarm and Event Management requirements are "Generation of
 // alarm / event notifications, including life safety alarms and the ability to
@@ -14,7 +14,7 @@
 //
 // WHAT THIS EXAMPLE DOES WITH IT (README.md "The scenario"):
 //
-//   1. A smoke detector - SIMULATION, section 1b - sees smoke. Life Safety
+//   1. A smoke detector - simulated, section 3 - sees smoke. Life Safety
 //      Point 1 "Amber" (the detector) follows it: Tracking_Value goes to
 //      alarm(2) at once, and Present_Value LATCHES alarm. Life Safety Zone 1
 //      "Azure" (the detector's zone) rolls the point up the same way.
@@ -27,7 +27,7 @@
 //      ACK_NOTIFICATION), and once the smoke has cleared resets the latch
 //      (LifeSafetyOperation RESET) - the return to normal is notified too.
 //
-//   Failure Modes, each shown by a Wire Test (tests/):
+//   When it fails, each case shown by a Wire Test (tests/):
 //   - RESET while the detector still sees smoke is refused, OBJECT /
 //     INVALID_OPERATION_IN_THIS_STATE (cl. 13.13.1.3.1 / 13.13.2), and the
 //     latch holds. So is a RESET of a point that is not latched.
@@ -36,7 +36,7 @@
 //     FAULT_LIFE_SAFETY algorithm, cl. 13.4), notified to-fault.
 //   - An alarm nobody acknowledges stays in GetEventInformation's list.
 //
-// The BACnet Surface is the B-LSC profile's BIBBs (README.md has the table):
+// The B-LSC profile's BIBBs (README.md has the table):
 //
 //     DS-RP-B, DS-WP-B    - ReadProperty, WriteProperty (Mode is writable),
 //     DS-COV-B            - SubscribeCOV (Amber's and Bronze's Present_Value),
@@ -46,28 +46,34 @@
 //     AE-INFO-B           - GetEventInformation,
 //     DM-DDB-A,B, DM-DOB-B - Who-Is/I-Am (answer + initiate on start-up), Who-Has/I-Have,
 //     DM-DCC-B            - DeviceCommunicationControl.
-//   It also keeps, from the B-AAC base it was seeded from, ReadPropertyMultiple,
-//   WritePropertyMultiple, Time/UTCTimeSynchronization and ReinitializeDevice
-//   (README.md says which are beyond the profile's table).
 //
-// LifeSafetyOperation (service 37) is compiled in by this example's own
-// CMakeLists.txt: STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION is the stack's
-// documented public toggle for it (CASBACnetStackOptions.h) and the default
-// STACK_OPTION_TARGET_FULL preset leaves it off. A STATIC/DLL build must link a
-// stack library built with that option - see README.md "Building".
+// Beyond the profile, this example also executes:
+//
+//     DS-RPM-B, DS-WPM-B  - ReadPropertyMultiple + WritePropertyMultiple,
+//     DM-TS-B, DM-UTC-B   - Time/UTCTimeSynchronization (they set Local_Date/Local_Time),
+//     DM-RD-B             - ReinitializeDevice.
+//
+// LifeSafetyOperation (service 37) is compiled into the stack only when
+// STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION is defined. The stack's default full
+// build and its STACK_OPTION_PROFILE_B_LSC preset both define it, and this
+// example's CMakeLists.txt defines it as well. A product built with a smaller
+// preset should start from STACK_OPTION_PROFILE_B_LSC, which leaves out
+// ReinitializeDevice and time synchronization: add the options EnableServices()
+// names, or drop those services - see README.md "Build".
+//   https://bacnetstack.com/documentation/configuration/presets/
 //
 // WHAT IS NOT IMPLEMENTED (README.md + TODO.md):
 //   - Life Safety Zone 1 "Azure"'s Zone_Members (cl. 12.16.26) reads an EMPTY
 //     list. It should name Amber - main.cpp rolls Amber up into Azure - but
-//     the customer interface has no way to fill it (stack #2036, open). [KNOWN GAP]
+//     the stack's API has no way to fill it (stack #2036). [KNOWN GAP]
 //   - The stack's OWN Life Safety Point/Zone engine (Mode / Accepted_Modes /
-//     latching / zone roll-up) is not exported to the customer interface
-//     (stack #2036). Like every other object here, Amber and Azure are
+//     latching / zone roll-up) is not part of the stack's API (stack #2036).
+//     Like every other object here, Amber and Azure are
 //     BACnetStack_AddObject() plus this file's Get/Set callbacks holding their
 //     state; the stack's intrinsic CHANGE_OF_LIFE_SAFETY and FAULT_LIFE_SAFETY
 //     algorithms watch the Present_Value those callbacks report. Mode is
 //     accepted unconditionally rather than checked against Accepted_Modes
-//     (which has no customer setter either).
+//     (which the stack's API cannot set either).
 //
 // Each object has a colour name (the convention shared across this example
 // series):
@@ -97,9 +103,9 @@
 // The same call feeds Amber's COV subscribers (DS-COV-B). Present_Value is
 // read-only, as Table 12-18 says: only the detector and LifeSafetyOperation move it.
 //
-// F-REINIT (DM-RD-B): unchanged from B-AAC/B-ASC - see ReinitializeDevice() and the
-// deferred-restart block in the main loop. B-LSC is this series' canonical copy
-// source for F-REINIT; the comments below are written for that.
+// ReinitializeDevice (DM-RD-B): ReinitializeDevice() accepts the request and the
+// main loop carries out the restart a second later (RestartIfDue()), so the
+// acknowledgement reaches the client first.
 //
 // To be a conformant BACnet device (Protocol_Revision 30) each object must
 // expose its full set of REQUIRED properties. Most are generated by the stack
@@ -112,10 +118,9 @@
 //
 // Interactive keys (handled by the shared helper): h = help, q = quit, up/down =
 // nudge Analog Input 1 by +/-1.1 (also feeds its COV subscribers). There is no
-// detector key (docs/menu-keys.md claims none for life safety): the Wire Tests
-// move the simulated detector through the loopback-only test control channel
-// (simulation/SimulationControl.h), which is off unless
-// BLSC_SIMULATION_CONTROL_PORT is set.
+// detector key: the Wire Tests move the simulated detector through the
+// loopback-only test control channel (simulation/SimulationControl.h), which is
+// off unless BLSC_SIMULATION_CONTROL_PORT is set.
 // Command line: --port <n>, --deviceID <n>, --deviceName <text>, --xml.
 //
 // All the UDP/stack plumbing lives in common/CASExampleHelper so this file can
@@ -127,12 +132,12 @@
 #include "CASBACnetStackAdapter.h" // the CAS BACnet Stack C API (BACnetStack_*); call
                                     // LoadBACnetFunctions() before any BACnetStack_* call -
                                     // see the top of main() below.
-#include "simulation/SimulationControl.h" // SIMULATION only: the Wire Tests' detector back door
+#include "simulation/SimulationControl.h" // simulation only: the Wire Tests' detector control channel
 
 #include <stdio.h>
 #include <string.h>
 #include <string>
-#include <time.h>  // InitSyncedDateTimeFromHost() seeds Local_Date/Local_Time
+#include <time.h>  // time() - the host clock under Local_Date/Local_Time
 
 #if defined(_WIN32)
 #include <windows.h> // Sleep()
@@ -143,14 +148,13 @@
 using namespace CASBACnetStackExampleConstants;
 
 // -----------------------------------------------------------------------------
-// 1. Example + device configuration
+// 1. Configuration: the device's identity, its objects and their values
 // -----------------------------------------------------------------------------
 static const char* APP_NAME = "BACnet B-LSC (Life Safety Controller) Example - C++";
-static const char* APP_VERSION = "1.3.1";
+static const char* APP_VERSION = "1.4.0\";
 
 // The device instance. BACnet requires this to be configurable, so it defaults
-// to 389007 (docs/colour-table.md) and can be overridden on the command line
-// with --deviceID.
+// to 389007 and can be overridden on the command line with --deviceID.
 static uint32_t g_deviceInstance = 389007;
 
 // ---- Device identity: CHANGE ALL OF THIS BEFORE YOU SHIP --------------------
@@ -159,6 +163,9 @@ static uint32_t g_deviceInstance = 389007;
 // site announcing itself as a Chipkin demo. None of it is cosmetic:
 // Object_Name must be unique across the BACnet internetwork, and Model_Name /
 // Vendor_Identifier are what a building operator uses to identify your device.
+//
+// The full checklist for a new device:
+//   https://bacnetstack.com/documentation/getting-started/new-device-checklist/
 // -----------------------------------------------------------------------------
 
 // Your BACnet Vendor Identifier. 389 = Chipkin Automation Systems; change this
@@ -195,25 +202,18 @@ static const char* DEVICE_DESCRIPTION =
 static const char* VENDOR_NAME = "Chipkin Automation Systems";
 static const char* MODEL_NAME = "CAS BACnet Stack Example - B-LSC";
 
-// DeviceCommunicationControl password. A management station may include a password
-// with a DeviceCommunicationControl (or ReinitializeDevice) request; the device
-// accepts the command only if it matches. Set to NULL/empty to accept any request
-// (no password required). Change this to your device's secret before shipping.
-static const char* DCC_PASSWORD = "";  // "" = no password required
+// DeviceCommunicationControl / ReinitializeDevice password, set with
+// --dcc-password. A management station may include a password with either
+// request; the device accepts the command only if it matches. It crosses the wire
+// in PLAINTEXT - this is a guard against accidents, not a security boundary.
+static const char* DEFAULT_DCC_PASSWORD = "";  // "" = no password required
+static const char* g_dccPassword = DEFAULT_DCC_PASSWORD;
 
-// Application_Software_Version (12) is just APP_VERSION - one source of
-// truth, so it can never drift from what --version/the startup banner
-// prints (it did drift: this used to be a separate hardcoded "1.0.0"
-// constant nobody updated across patch releases).
-//
-// Firmware_Revision (44) is meant to name the underlying platform/stack,
-// not this example's own version - built at runtime from the CAS BACnet
-// Stack's own BACnetStack_GetAPIMajorVersion()/etc. (the same 4 calls
-// common/CASExampleHelper.cpp's PrintVersion() already uses for the
-// startup banner's "CAS BACnet Stack version: X.Y.Z.W" line), so it can
-// never go stale either - see g_firmwareRevision below, populated once
-// right after LoadBACnetFunctions() succeeds (those functions are what
-// the version getters themselves are, so they must be loaded first).
+// Application_Software_Version (12) serves APP_VERSION, so it always matches what
+// --version and the start-up banner print. Firmware_Revision (44) names the
+// stack underneath, not this example: g_firmwareRevision is built in main() from
+// BACnetStack_GetAPIMajorVersion() and friends, once LoadBACnetFunctions() has
+// loaded them.
 static std::string g_firmwareRevision;
 
 // The sensor objects (all instance 1) and their colour names.
@@ -225,7 +225,6 @@ static const uint32_t MULTI_STATE_INPUT_NUMBER_OF_STATES = 3;
 // The Network Port object - every BACnet device must have one. It represents
 // the BACnet/IP port this device communicates on.
 static const uint32_t NETWORK_PORT_INSTANCE = 1;       // "Vermilion"
-static const uint32_t MAX_APDU_LENGTH = 1476;          // BACnet/IP APDU length
 
 // BACnet/IP addressing the Network Port reports. The IP address and subnet mask
 // are filled in at start-up from the host's primary interface; the gateway is
@@ -255,13 +254,13 @@ static bool g_analogInput1ChangePending = false;
 // Analog Input 1's COV_Increment (cl. 12.2.16): the smallest Present_Value change
 // that sends a COV notification to a SubscribeCOV subscriber. Analog Input 1
 // supports COV reporting, so cl. 12.2 footnote 2 REQUIRES this property; the stack
-// leaves it absent unless the application enables it (see the setup in main()).
+// leaves it absent unless the application enables it (see EnableOptionalProperties()).
 // 1.0 deg C: each up/down nudge (1.1) notifies. Not writable.
 static const uint32_t PROPERTY_IDENTIFIER_COV_INCREMENT = 22;
 static const float ANALOG_INPUT_COV_INCREMENT = 1.0f;
 
 // The commandable OUTPUT objects (all instance 1) and their colour names. These
-// are what make this a B-SA actuator: clients drive them with WriteProperty.
+// are what make the device an actuator: clients drive them with WriteProperty.
 static const uint32_t ANALOG_OUTPUT_INSTANCE = 1;        // "Chartreuse"
 static const uint32_t BINARY_OUTPUT_INSTANCE = 1;        // "Fuchsia"
 static const uint32_t MULTI_STATE_OUTPUT_INSTANCE = 1;   // "Indigo"
@@ -285,246 +284,6 @@ struct Commandable {
 static Commandable g_analogOutput = { { false }, { 0 }, 20.0 }; // setpoint, default 20.0 C
 static Commandable g_binaryOutput = { { false }, { 0 }, 0.0 };  // default inactive (0)
 static Commandable g_multiStateOutput = { { false }, { 0 }, 1.0 }; // default state 1
-
-// --- Life Safety Point/Zone + their Notification Class (the B-LSC additions) ---
-// Life Safety Point 1 "Amber" is the smoke detector; Life Safety Zone 1 "Azure"
-// is the zone it sits in. Present_Value and Tracking_Value are
-// BACnetLifeSafetyState values (BACnetLifeSafetyState.h at the pin): this example
-// uses quiet(0), alarm(2) and fault(3).
-static const uint32_t LIFE_SAFETY_POINT_INSTANCE = 1;   // "Amber"
-static const uint32_t LIFE_SAFETY_ZONE_INSTANCE = 1;    // "Azure"
-static const uint32_t LIFE_SAFETY_STATE_QUIET = 0;
-static const uint32_t LIFE_SAFETY_STATE_ALARM = 2;
-static const uint32_t LIFE_SAFETY_STATE_FAULT = 3;
-static const uint32_t LIFE_SAFETY_MODE_ON = 1;           // BACnetLifeSafetyMode default we report
-
-// The state of one life-safety object, held by this example (see the file header
-// for why not by the stack). The rules that move it - the "logic internal to the
-// device" that cl. 12.15 / 12.16 leave a local matter - are in
-// ApplyDetectorReading() and LifeSafetyOperation() below:
-//
-//   trackingValue  follows the detector continuously (cl. 12.15.5).
-//   presentValue   LATCHES alarm: smoke sets it to alarm, and it stays alarm after
-//                  the smoke clears until an operator RESETs it (cl. 12.15.4 "may
-//                  latch non-NORMAL state values until reset"). A fault is not
-//                  latched: it follows the detector, and clears when the detector
-//                  is repaired - an alarm already latched wins over it.
-//   silenced*      the sounders (audible) and strobes (visual); a new alarm
-//                  unsilences both, LifeSafetyOperation SILENCE* sets them.
-struct LifeSafetyObjectState {
-    uint32_t trackingValue;
-    uint32_t presentValue;
-    uint32_t mode;
-    bool silencedAudible;
-    bool silencedVisual;
-};
-static const LifeSafetyObjectState LIFE_SAFETY_POWER_ON_STATE = {
-    LIFE_SAFETY_STATE_QUIET, LIFE_SAFETY_STATE_QUIET, LIFE_SAFETY_MODE_ON, false, false };
-static LifeSafetyObjectState g_lifeSafetyPoint = LIFE_SAFETY_POWER_ON_STATE;  // Amber
-static LifeSafetyObjectState g_lifeSafetyZone = LIFE_SAFETY_POWER_ON_STATE;   // Azure
-
-// -----------------------------------------------------------------------------
-// 1b. SIMULATION: the smoke detector
-//
-// Everything in this section stands in for hardware. On a real panel the
-// detector loop card reports what each detector sees - quiet, smoke, or a fault
-// on its wiring - and that reading is what Amber's Tracking_Value follows. Here
-// the reading is a variable, and the only thing that moves it is the Wire Tests'
-// loopback-only control channel (simulation/SimulationControl.h; off unless
-// BLSC_SIMULATION_CONTROL_PORT is set):
-//
-//     detector quiet     -> ok        the smoke has cleared / the head is back
-//     detector smoke     -> ok        the detector sees smoke
-//     detector fault     -> ok        the head is pulled off its base
-//     detector           -> detector <quiet|smoke|fault>
-//
-// Nothing on the BACnet network can move it: Present_Value and Tracking_Value
-// are read-only (Table 12-18), so a client cannot fake an alarm.
-// -----------------------------------------------------------------------------
-static uint32_t g_detectorReading = LIFE_SAFETY_STATE_QUIET;   // SIMULATION: what the detector sees
-
-// The values that drive each intrinsic algorithm (passed to
-// BACnetStack_SetIntrinsicChangeOfLifeSafetyAlgorithm / SetFaultLifeSafetyAlgorithm
-// at start-up).
-static const uint32_t LIFE_SAFETY_ALARM_VALUES[] = { LIFE_SAFETY_STATE_ALARM };
-static const uint32_t LIFE_SAFETY_FAULT_VALUES[] = { LIFE_SAFETY_STATE_FAULT };
-static const uint32_t LIFE_SAFETY_TIME_DELAY = 0;   // seconds the alarm/fault value must hold
-
-static const uint32_t NOTIFICATION_CLASS_INSTANCE = 1;     // "Crimson"
-// Notification priorities for the three transitions (lower = more urgent).
-static const uint8_t NC_PRIORITY_TO_OFFNORMAL = 100;
-static const uint8_t NC_PRIORITY_TO_FAULT = 50;
-static const uint8_t NC_PRIORITY_TO_NORMAL = 200;
-
-// Where Amber's/Azure's alarms are sent: the operator workstation (a B-OWS on a
-// real site; a Python Peer in the Wire Tests). A recipient can be named two ways:
-// by ADDRESS, or by DEVICE instance - and the device form is what a fire panel
-// wants, because the workstation's address can change and its instance does not.
-// The stack resolves the instance to an address itself, from the workstation's
-// I-Am (it sends a Who-Is for it when it has none). The alarms are CONFIRMED, so
-// the stack retries a notification the workstation does not answer (see
-// NUMBER_OF_APDU_RETRIES) and the workstation knows it has missed nothing.
-// 389107 is this example's choice for its Peer (B-LSC's 389007 + 100); on a real
-// site it is the head-end's device instance. This entry is the DEFAULT: the
-// Recipient_List is also WRITABLE (see main()), so a management station can
-// redirect the alarms at run time. A B-LSC is "not required to support
-// modification of its alarm and event reporting by another device" (L.5.2), but a
-// READ-ONLY Recipient_List would have to be the one unconfirmed local-broadcast
-// entry cl. 12.21 defines - which would lose the confirmed delivery to a named
-// workstation this example is built on. A written list lives for the life of the
-// process, like every other value this example holds; a restart brings back this
-// default.
-static const uint32_t RECIPIENT_DEVICE_INSTANCE = 389107;
-static const uint32_t RECIPIENT_PROCESS_IDENTIFIER = 1;
-
-// COV settings (DS-COV-B). Bronze (Analog Input 1) and Amber (Life Safety Point 1)
-// Present_Value are subscribable - see BACnetStack_SetPropertySubscribable in main().
-// The longest lifetime a SubscribeCOV may ask for: 8 hours. The BTL Test Plan lists
-// "Supports Lifetimes up to 8 hours in duration" as required for DS-COV-B (135.1
-// 9.10.1.10); a longer lifetime is refused with SERVICES / VALUE_OUT_OF_RANGE.
-static const uint32_t COV_MAX_ACTIVE_SUBSCRIPTIONS = 32;
-static const uint32_t COV_MAX_SUPPORTED_LIFETIME_SECONDS = 8 * 60 * 60;
-
-// BACnet object type / property identifier / service numbers not already in
-// CASBACnetStackExampleConstants.h (verified against BACnetObjectType.h /
-// BACnetPropertyIdentifier.h / BACnetServicesSupported.h / BACnetReliability.h /
-// BACnetErrorCode.h at the pin).
-static const uint16_t OBJECT_TYPE_LIFE_SAFETY_POINT = 21;  // "Amber"
-static const uint16_t OBJECT_TYPE_LIFE_SAFETY_ZONE = 22;   // "Azure"
-static const uint32_t PROPERTY_IDENTIFIER_NUMBER_OF_APDU_RETRIES = 73;
-static const uint32_t PROPERTY_IDENTIFIER_RELIABILITY = 103;
-static const uint32_t PROPERTY_IDENTIFIER_MODE = 160;
-static const uint32_t PROPERTY_IDENTIFIER_RECIPIENT_LIST = 102;
-static const uint32_t PROPERTY_IDENTIFIER_OPERATION_EXPECTED = 161;
-static const uint32_t PROPERTY_IDENTIFIER_SILENCED = 163;
-static const uint32_t PROPERTY_IDENTIFIER_TRACKING_VALUE = 164;
-static const uint32_t RELIABILITY_NO_FAULT_DETECTED = 0;
-static const uint32_t SERVICE_SUBSCRIBE_COV = 5;
-static const uint32_t SERVICE_LIFE_SAFETY_OPERATION = 37;
-static const uint32_t ERROR_CODE_INVALID_OPERATION_IN_THIS_STATE = 139;
-static const uint32_t ERROR_CODE_SERVICE_REQUEST_DENIED = 29;
-
-// Number_Of_APDU_Retries (Device property 73): how many times this device sends a
-// confirmed request again when no answer comes back within APDU_Timeout - which is
-// what happens to a ConfirmedEventNotification whose recipient missed it. The stack
-// reads it through GetPropertyUnsignedInteger below; served by nobody it reads 0,
-// which 135-2024 12.11.29 says means "this device does not perform retries". 3 is
-// the clause's suggested default. (APDU_Timeout is left to the stack's default.)
-static const uint32_t NUMBER_OF_APDU_RETRIES = 3;
-
-// BACnetSilencedState (BACnetSilencedState.h): unsilenced(0), audible-silenced(1),
-// visible-silenced(2), all-silenced(3).
-static uint32_t SilencedStateOf(const LifeSafetyObjectState& state) {
-    return (state.silencedAudible && state.silencedVisual) ? 3 :
-           state.silencedAudible ? 1 : state.silencedVisual ? 2 : 0;
-}
-// BACnetLifeSafetyOperation (BACnetLifeSafetyOperation.h). none(0) never arrives as
-// a request; Operation_Expected uses it for "nothing to do".
-static const uint8_t LIFE_SAFETY_OP_NONE = 0;
-static const uint8_t LIFE_SAFETY_OP_SILENCE = 1;
-static const uint8_t LIFE_SAFETY_OP_SILENCE_AUDIBLE = 2;
-static const uint8_t LIFE_SAFETY_OP_SILENCE_VISUAL = 3;
-static const uint8_t LIFE_SAFETY_OP_RESET = 4;
-static const uint8_t LIFE_SAFETY_OP_RESET_ALARM = 5;
-static const uint8_t LIFE_SAFETY_OP_RESET_FAULT = 6;
-static const uint8_t LIFE_SAFETY_OP_UNSILENCE = 7;
-static const uint8_t LIFE_SAFETY_OP_UNSILENCE_AUDIBLE = 8;
-static const uint8_t LIFE_SAFETY_OP_UNSILENCE_VISUAL = 9;
-
-// Operation_Expected (cl. 12.15.24, "the next operation expected by this object to
-// handle a specific life safety situation"): while the alarm sounds, SILENCE; once
-// silenced, RESET - which is refused until the smoke has cleared (see
-// LifeSafetyOperation()). Nothing otherwise.
-static uint32_t OperationExpectedOf(const LifeSafetyObjectState& state) {
-    if (state.presentValue != LIFE_SAFETY_STATE_ALARM) {
-        return LIFE_SAFETY_OP_NONE;
-    }
-    return (state.silencedAudible && state.silencedVisual) ? LIFE_SAFETY_OP_RESET : LIFE_SAFETY_OP_SILENCE;
-}
-
-// The life-safety object an (objectType, objectInstance) names, or NULL.
-static LifeSafetyObjectState* GetLifeSafetyObject(uint16_t objectType, uint32_t objectInstance) {
-    if (objectType == OBJECT_TYPE_LIFE_SAFETY_POINT && objectInstance == LIFE_SAFETY_POINT_INSTANCE) {
-        return &g_lifeSafetyPoint;
-    }
-    if (objectType == OBJECT_TYPE_LIFE_SAFETY_ZONE && objectInstance == LIFE_SAFETY_ZONE_INSTANCE) {
-        return &g_lifeSafetyZone;
-    }
-    return NULL;
-}
-
-static const char* LifeSafetyStateName(uint32_t state) {
-    return state == LIFE_SAFETY_STATE_ALARM ? "alarm" : state == LIFE_SAFETY_STATE_FAULT ? "fault" : "quiet";
-}
-
-// Tell the stack Amber's and Azure's Present_Value may have changed: this is what
-// runs the two intrinsic algorithms (and Amber's COV subscriptions).
-static void UpdateLifeSafetyObjects() {
-    BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_LIFE_SAFETY_POINT, LIFE_SAFETY_POINT_INSTANCE,
-                            PROPERTY_IDENTIFIER_PRESENT_VALUE);
-    BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_LIFE_SAFETY_ZONE, LIFE_SAFETY_ZONE_INSTANCE,
-                            PROPERTY_IDENTIFIER_PRESENT_VALUE);
-}
-
-// One object follows a new detector reading (the rules in LifeSafetyObjectState's
-// comment). Returns true if Present_Value changed.
-static bool FollowReading(LifeSafetyObjectState* state, uint32_t reading) {
-    const uint32_t before = state->presentValue;
-    state->trackingValue = reading;
-    if (reading == LIFE_SAFETY_STATE_ALARM) {
-        if (state->presentValue != LIFE_SAFETY_STATE_ALARM) {
-            state->silencedAudible = false;   // a new alarm sounds again
-            state->silencedVisual = false;
-        }
-        state->presentValue = LIFE_SAFETY_STATE_ALARM;
-    } else if (state->presentValue != LIFE_SAFETY_STATE_ALARM) {
-        state->presentValue = reading;        // fault and quiet are not latched
-    }
-    return state->presentValue != before;
-}
-
-// SIMULATION -> BACnet: the detector's reading reaches Amber and, rolled up, Azure
-// (the zone takes its only member's reading - the roll-up rule is a local matter,
-// cl. 12.16).
-static void ApplyDetectorReading(uint32_t reading) {
-    g_detectorReading = reading;
-    FollowReading(&g_lifeSafetyPoint, reading);
-    FollowReading(&g_lifeSafetyZone, reading);
-    UpdateLifeSafetyObjects();
-    printf("SIMULATION: smoke detector reads %s -> Amber Tracking_Value %s, Present_Value %s\n",
-           reading == LIFE_SAFETY_STATE_ALARM ? "SMOKE" : reading == LIFE_SAFETY_STATE_FAULT ? "FAULT" : "quiet",
-           LifeSafetyStateName(g_lifeSafetyPoint.trackingValue),
-           LifeSafetyStateName(g_lifeSafetyPoint.presentValue));
-}
-
-// The test control channel's commands (see the table at the top of this section).
-static void HandleSimulationCommand(const char* command, char* reply, size_t replyLength) {
-    if (strncmp(command, "detector", 8) != 0) {
-        snprintf(reply, replyLength, "error unknown command");
-        return;
-    }
-    const char* argument = command + 8;
-    while (*argument == ' ') {
-        ++argument;
-    }
-    if (*argument == '\0') {
-        snprintf(reply, replyLength, "detector %s",
-                 g_detectorReading == LIFE_SAFETY_STATE_ALARM ? "smoke" :
-                 g_detectorReading == LIFE_SAFETY_STATE_FAULT ? "fault" : "quiet");
-        return;
-    }
-    if (strcmp(argument, "quiet") == 0) {
-        ApplyDetectorReading(LIFE_SAFETY_STATE_QUIET);
-    } else if (strcmp(argument, "smoke") == 0) {
-        ApplyDetectorReading(LIFE_SAFETY_STATE_ALARM);
-    } else if (strcmp(argument, "fault") == 0) {
-        ApplyDetectorReading(LIFE_SAFETY_STATE_FAULT);
-    } else {
-        snprintf(reply, replyLength, "error unknown detector reading");
-        return;
-    }
-    snprintf(reply, replyLength, "ok");
-}
 
 // A WriteProperty to a commandable Present_Value carries a priority 1..16. When a
 // client omits it, BACnet uses 16 (the lowest priority) - so normalise anything
@@ -576,70 +335,278 @@ static bool ReadPrioritySlot(const Commandable* c, uint32_t propertyIdentifier,
     return true;
 }
 
+// --- Life Safety Point/Zone + their Notification Class ----------------------
+// Life Safety Point 1 "Amber" is the smoke detector; Life Safety Zone 1 "Azure"
+// is the zone it sits in. Present_Value and Tracking_Value are
+// BACnetLifeSafetyState values: this example uses quiet(0), alarm(2) and fault(3).
+static const uint32_t LIFE_SAFETY_POINT_INSTANCE = 1;   // "Amber"
+static const uint32_t LIFE_SAFETY_ZONE_INSTANCE = 1;    // "Azure"
+static const uint32_t LIFE_SAFETY_STATE_QUIET = 0;
+static const uint32_t LIFE_SAFETY_STATE_ALARM = 2;
+static const uint32_t LIFE_SAFETY_STATE_FAULT = 3;
+static const uint32_t LIFE_SAFETY_MODE_ON = 1;           // BACnetLifeSafetyMode default we report
+
+// The state of one life-safety object, held by this example (see the file header
+// for why not by the stack). The rules that move it - the "logic internal to the
+// device" that cl. 12.15 / 12.16 leave a local matter - are in
+// ApplyDetectorReading() and LifeSafetyOperation() below:
+//
+//   trackingValue  follows the detector continuously (cl. 12.15.5).
+//   presentValue   LATCHES alarm: smoke sets it to alarm, and it stays alarm after
+//                  the smoke clears until an operator RESETs it (cl. 12.15.4 "may
+//                  latch non-NORMAL state values until reset"). A fault is not
+//                  latched: it follows the detector, and clears when the detector
+//                  is repaired - an alarm already latched wins over it.
+//   silenced*      the sounders (audible) and strobes (visual); a new alarm
+//                  unsilences both, LifeSafetyOperation SILENCE* sets them.
+struct LifeSafetyObjectState {
+    uint32_t trackingValue;
+    uint32_t presentValue;
+    uint32_t mode;
+    bool silencedAudible;
+    bool silencedVisual;
+};
+static const LifeSafetyObjectState LIFE_SAFETY_POWER_ON_STATE = {
+    LIFE_SAFETY_STATE_QUIET, LIFE_SAFETY_STATE_QUIET, LIFE_SAFETY_MODE_ON, false, false };
+static LifeSafetyObjectState g_lifeSafetyPoint = LIFE_SAFETY_POWER_ON_STATE;  // Amber
+static LifeSafetyObjectState g_lifeSafetyZone = LIFE_SAFETY_POWER_ON_STATE;   // Azure
+
+// The values that drive each intrinsic algorithm (passed to
+// BACnetStack_SetIntrinsicChangeOfLifeSafetyAlgorithm / SetFaultLifeSafetyAlgorithm
+// at start-up).
+static const uint32_t LIFE_SAFETY_ALARM_VALUES[] = { LIFE_SAFETY_STATE_ALARM };
+static const uint32_t LIFE_SAFETY_FAULT_VALUES[] = { LIFE_SAFETY_STATE_FAULT };
+static const uint32_t LIFE_SAFETY_TIME_DELAY = 0;   // seconds the alarm/fault value must hold
+
+static const uint32_t NOTIFICATION_CLASS_INSTANCE = 1;     // "Crimson"
+// Notification priorities for the three transitions (lower = more urgent).
+static const uint8_t NC_PRIORITY_TO_OFFNORMAL = 100;
+static const uint8_t NC_PRIORITY_TO_FAULT = 50;
+static const uint8_t NC_PRIORITY_TO_NORMAL = 200;
+
+// Where Amber's/Azure's alarms are sent: the operator workstation (a B-OWS on a
+// real site; a Python client in the Wire Tests). A recipient can be named two ways:
+// by ADDRESS, or by DEVICE instance - and the device form is what a fire panel
+// wants, because the workstation's address can change and its instance does not.
+// The stack resolves the instance to an address itself, from the workstation's
+// I-Am (it sends a Who-Is for it when it has none). The alarms are CONFIRMED, so
+// the stack retries a notification the workstation does not answer (see
+// NUMBER_OF_APDU_RETRIES) and the workstation knows it has missed nothing.
+// 389107 is this example's choice for its workstation (389007 + 100); on a real
+// site it is the head-end's device instance. This entry is the DEFAULT: the
+// Recipient_List is also WRITABLE (see ConfigureLifeSafetyAlarming()), so a
+// management station can redirect the alarms at run time. A B-LSC is "not required to support
+// modification of its alarm and event reporting by another device" (L.5.2), but a
+// READ-ONLY Recipient_List would have to be the one unconfirmed local-broadcast
+// entry cl. 12.21 defines - which would lose the confirmed delivery to a named
+// workstation this example is built on. A written list lives for the life of the
+// process, like every other value this example holds; a restart brings back this
+// default.
+static const uint32_t RECIPIENT_DEVICE_INSTANCE = 389107;
+static const uint32_t RECIPIENT_PROCESS_IDENTIFIER = 1;
+
+// COV settings (DS-COV-B). Bronze (Analog Input 1) and Amber (Life Safety Point 1)
+// Present_Value are subscribable - see ConfigureCov().
+// The longest lifetime a SubscribeCOV may ask for: 8 hours. The BTL Test Plan lists
+// "Supports Lifetimes up to 8 hours in duration" as required for DS-COV-B (135.1
+// 9.10.1.10); a longer lifetime is refused with SERVICES / VALUE_OUT_OF_RANGE.
+static const uint32_t COV_MAX_ACTIVE_SUBSCRIPTIONS = 32;
+static const uint32_t COV_MAX_SUPPORTED_LIFETIME_SECONDS = 8 * 60 * 60;
+
+// BACnet object type / property identifier / service numbers not already in
+// CASBACnetStackExampleConstants.h (the numbers are the standard's, cl. 21).
+static const uint16_t OBJECT_TYPE_LIFE_SAFETY_POINT = 21;  // "Amber"
+static const uint16_t OBJECT_TYPE_LIFE_SAFETY_ZONE = 22;   // "Azure"
+static const uint32_t PROPERTY_IDENTIFIER_NUMBER_OF_APDU_RETRIES = 73;
+static const uint32_t PROPERTY_IDENTIFIER_RELIABILITY = 103;
+static const uint32_t PROPERTY_IDENTIFIER_MODE = 160;
+static const uint32_t PROPERTY_IDENTIFIER_RECIPIENT_LIST = 102;
+static const uint32_t PROPERTY_IDENTIFIER_OPERATION_EXPECTED = 161;
+static const uint32_t PROPERTY_IDENTIFIER_SILENCED = 163;
+static const uint32_t PROPERTY_IDENTIFIER_TRACKING_VALUE = 164;
+static const uint32_t RELIABILITY_NO_FAULT_DETECTED = 0;
+static const uint32_t SERVICE_SUBSCRIBE_COV = 5;
+static const uint32_t SERVICE_LIFE_SAFETY_OPERATION = 37;
+static const uint32_t ERROR_CODE_INVALID_OPERATION_IN_THIS_STATE = 139;
+static const uint32_t ERROR_CODE_SERVICE_REQUEST_DENIED = 29;
+
+// Number_Of_APDU_Retries (Device property 73): how many times this device sends a
+// confirmed request again when no answer comes back within APDU_Timeout - which is
+// what happens to a ConfirmedEventNotification whose recipient missed it. The stack
+// reads it through GetPropertyUnsignedInteger below; served by nobody it reads 0,
+// which 135-2024 12.11.29 says means "this device does not perform retries". 3 is
+// the clause's suggested default. (APDU_Timeout is left to the stack's default.)
+static const uint32_t NUMBER_OF_APDU_RETRIES = 3;
+
 // -----------------------------------------------------------------------------
-// 2. Property "get" callbacks
+// 2. The life-safety objects: Amber's and Azure's latch, silence and zone roll-up
 //
-// The stack calls these when a client reads a property. For each data type the
-// stack uses a separate callback. We return true (and fill *value) when we
-// recognise the (object, property) pair, and false otherwise.
+// The rules in LifeSafetyObjectState's comment, as code. The detector reading
+// (section 3) and LifeSafetyOperation (section 9) move the state; the Get
+// callbacks (section 4) serve it.
+// -----------------------------------------------------------------------------
+
+// BACnetSilencedState: unsilenced(0), audible-silenced(1),
+// visible-silenced(2), all-silenced(3).
+static uint32_t SilencedStateOf(const LifeSafetyObjectState& state) {
+    return (state.silencedAudible && state.silencedVisual) ? 3 :
+           state.silencedAudible ? 1 : state.silencedVisual ? 2 : 0;
+}
+// BACnetLifeSafetyOperation. none(0) never arrives as
+// a request; Operation_Expected uses it for "nothing to do".
+static const uint8_t LIFE_SAFETY_OP_NONE = 0;
+static const uint8_t LIFE_SAFETY_OP_SILENCE = 1;
+static const uint8_t LIFE_SAFETY_OP_SILENCE_AUDIBLE = 2;
+static const uint8_t LIFE_SAFETY_OP_SILENCE_VISUAL = 3;
+static const uint8_t LIFE_SAFETY_OP_RESET = 4;
+static const uint8_t LIFE_SAFETY_OP_RESET_ALARM = 5;
+static const uint8_t LIFE_SAFETY_OP_RESET_FAULT = 6;
+static const uint8_t LIFE_SAFETY_OP_UNSILENCE = 7;
+static const uint8_t LIFE_SAFETY_OP_UNSILENCE_AUDIBLE = 8;
+static const uint8_t LIFE_SAFETY_OP_UNSILENCE_VISUAL = 9;
+
+// Operation_Expected (cl. 12.15.24, "the next operation expected by this object to
+// handle a specific life safety situation"): while the alarm sounds, SILENCE; once
+// silenced, RESET - which is refused until the smoke has cleared (see
+// LifeSafetyOperation()). Nothing otherwise.
+static uint32_t OperationExpectedOf(const LifeSafetyObjectState& state) {
+    if (state.presentValue != LIFE_SAFETY_STATE_ALARM) {
+        return LIFE_SAFETY_OP_NONE;
+    }
+    return (state.silencedAudible && state.silencedVisual) ? LIFE_SAFETY_OP_RESET : LIFE_SAFETY_OP_SILENCE;
+}
+
+// The life-safety object an (objectType, objectInstance) names, or NULL.
+static LifeSafetyObjectState* GetLifeSafetyObject(uint16_t objectType, uint32_t objectInstance) {
+    if (objectType == OBJECT_TYPE_LIFE_SAFETY_POINT && objectInstance == LIFE_SAFETY_POINT_INSTANCE) {
+        return &g_lifeSafetyPoint;
+    }
+    if (objectType == OBJECT_TYPE_LIFE_SAFETY_ZONE && objectInstance == LIFE_SAFETY_ZONE_INSTANCE) {
+        return &g_lifeSafetyZone;
+    }
+    return NULL;
+}
+
+static const char* LifeSafetyStateName(uint32_t state) {
+    return state == LIFE_SAFETY_STATE_ALARM ? "alarm" : state == LIFE_SAFETY_STATE_FAULT ? "fault" : "quiet";
+}
+
+// Tell the stack Amber's and Azure's Present_Value may have changed: this is what
+// runs the two intrinsic algorithms (and Amber's COV subscriptions).
+static void UpdateLifeSafetyObjects() {
+    if (!BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_LIFE_SAFETY_POINT, LIFE_SAFETY_POINT_INSTANCE,
+                                 PROPERTY_IDENTIFIER_PRESENT_VALUE)) {
+        printf("Warning: could not re-evaluate Life Safety Point 1 (Amber).\n");
+    }
+    if (!BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_LIFE_SAFETY_ZONE, LIFE_SAFETY_ZONE_INSTANCE,
+                                 PROPERTY_IDENTIFIER_PRESENT_VALUE)) {
+        printf("Warning: could not re-evaluate Life Safety Zone 1 (Azure).\n");
+    }
+}
+
+// One object follows a new detector reading (the rules in LifeSafetyObjectState's
+// comment). Returns true if Present_Value changed.
+static bool FollowReading(LifeSafetyObjectState* state, uint32_t reading) {
+    const uint32_t before = state->presentValue;
+    state->trackingValue = reading;
+    if (reading == LIFE_SAFETY_STATE_ALARM) {
+        if (state->presentValue != LIFE_SAFETY_STATE_ALARM) {
+            state->silencedAudible = false;   // a new alarm sounds again
+            state->silencedVisual = false;
+        }
+        state->presentValue = LIFE_SAFETY_STATE_ALARM;
+    } else if (state->presentValue != LIFE_SAFETY_STATE_ALARM) {
+        state->presentValue = reading;        // fault and quiet are not latched
+    }
+    return state->presentValue != before;
+}
+
+// -----------------------------------------------------------------------------
+// 3. The smoke detector simulation: what the detector reads (not BACnet code)
 //
-// THE errorCode OUT-PARAMETER. Every Get callback ends with uint32_t* errorCode.
-// The stack PRESETS it to success (84) before the call, and reads it only if you
-// return false. That gives a declining callback two distinct meanings:
+// Everything in this section stands in for hardware. On a real panel the
+// detector loop card reports what each detector sees - quiet, smoke, or a fault
+// on its wiring - and that reading is what Amber's Tracking_Value follows. Here
+// the reading is a variable, and the only thing that moves it is the Wire Tests'
+// loopback-only control channel (simulation/SimulationControl.h; off unless
+// BLSC_SIMULATION_CONTROL_PORT is set):
 //
-//   1. return false and LEAVE errorCode ALONE  -> "I have no opinion on this
-//      property." The stack falls back to its own handling (see below).
-//   2. return false and SET *errorCode         -> "This read fails, with THIS
-//      BACnet error." The client gets exactly that Error-PDU.
+//     detector quiet     -> ok        the smoke has cleared / the head is back
+//     detector smoke     -> ok        the detector sees smoke
+//     detector fault     -> ok        the head is pulled off its base
+//     detector           -> detector <quiet|smoke|fault>
 //
-// Option 2 is new (CAS BACnet Stack issue #974); before it, a Get callback had
-// no way to name an error at all. Do not reach for it reflexively - option 1 is
-// still the right answer most of the time, for the reason in the next paragraph.
+// Nothing on the BACnet network can move it: Present_Value and Tracking_Value
+// are read-only (Table 12-18), so a client cannot fake an alarm.
+// -----------------------------------------------------------------------------
+static uint32_t g_detectorReading = LIFE_SAFETY_STATE_QUIET;   // what the simulated detector sees
+
+// The detector's reading reaches Amber and, rolled up, Azure
+// (the zone takes its only member's reading - the roll-up rule is a local matter,
+// cl. 12.16).
+static void ApplyDetectorReading(uint32_t reading) {
+    g_detectorReading = reading;
+    FollowReading(&g_lifeSafetyPoint, reading);
+    FollowReading(&g_lifeSafetyZone, reading);
+    UpdateLifeSafetyObjects();
+    printf("Simulation: smoke detector reads %s -> Amber Tracking_Value %s, Present_Value %s\n",
+           reading == LIFE_SAFETY_STATE_ALARM ? "SMOKE" : reading == LIFE_SAFETY_STATE_FAULT ? "FAULT" : "quiet",
+           LifeSafetyStateName(g_lifeSafetyPoint.trackingValue),
+           LifeSafetyStateName(g_lifeSafetyPoint.presentValue));
+}
+
+// The test control channel's commands (see the table at the top of this section).
+static void HandleSimulationCommand(const char* command, char* reply, size_t replyLength) {
+    if (strncmp(command, "detector", 8) != 0) {
+        snprintf(reply, replyLength, "error unknown command");
+        return;
+    }
+    const char* argument = command + 8;
+    while (*argument == ' ') {
+        ++argument;
+    }
+    if (*argument == '\0') {
+        snprintf(reply, replyLength, "detector %s",
+                 g_detectorReading == LIFE_SAFETY_STATE_ALARM ? "smoke" :
+                 g_detectorReading == LIFE_SAFETY_STATE_FAULT ? "fault" : "quiet");
+        return;
+    }
+    if (strcmp(argument, "quiet") == 0) {
+        ApplyDetectorReading(LIFE_SAFETY_STATE_QUIET);
+    } else if (strcmp(argument, "smoke") == 0) {
+        ApplyDetectorReading(LIFE_SAFETY_STATE_ALARM);
+    } else if (strcmp(argument, "fault") == 0) {
+        ApplyDetectorReading(LIFE_SAFETY_STATE_FAULT);
+    } else {
+        snprintf(reply, replyLength, "error unknown detector reading");
+        return;
+    }
+    snprintf(reply, replyLength, "ok");
+}
+
+// -----------------------------------------------------------------------------
+// 4. Property Get callbacks: answer a client's ReadProperty
+//    https://bacnetstack.com/documentation/using-the-stack/serving-property-values/
 //
-// WHAT false-WITHOUT-AN-ERROR-CODE ACTUALLY DOES - the most important paragraph
-// in this file, and the opposite of what most people assume. It does NOT
-// reliably produce a BACnet error. The stack errors only for the handful of
-// properties it refuses to invent: Present_Value, Number_Of_States,
-// Relinquish_Default, Local_Date, Local_Time, and a Network Port's APDU_Length
-// (declining one of those now reads back as Error: read-access-denied, where
-// older stack versions said value-not-initialized).
-// For EVERYTHING ELSE, a false return means the stack SILENTLY SUBSTITUTES a
-// default:
-//     Object_Name -> the literal string "undefined"
-//     Units       -> no-units (95)
-//     otherwise   -> a datatype zero-value
+// The stack calls these when a client reads a property, one callback per data
+// type. Return true (and fill *value) for an (object, property) pair you serve,
+// and false for anything else.
 //
-// AND THAT FALLBACK IS LOAD-BEARING, WHICH IS WHY IT IS NOT "FIXED" HERE. It is
-// tempting to end every callback with *errorCode = unknown-property so nothing is
-// ever silently invented. That breaks the device. The stack relies on the
-// decline-and-fabricate path to answer required properties the application is
-// not expected to serve - the Device's Max_APDU_Length_Accepted, APDU_Timeout
-// and Number_Of_APDU_Retries among them. Name an error on the catch-all return
-// and those required properties start failing instead of answering.
-// So: set *errorCode ONLY where THIS device knows the read is wrong. There is
-// exactly one such case below (State_Text with an out-of-range array index); the
-// catch-all `return false` at the end of each callback deliberately leaves
-// errorCode alone.
+// A false return is not always an error on the wire. The stack answers an error
+// only for the few properties it will not invent (Present_Value,
+// Number_Of_States, Relinquish_Default, Local_Date, Local_Time). For any other
+// property it substitutes a default: Object_Name "Object <type>,<instance>",
+// Units no-units, otherwise a zero value. Required Device properties such as
+// Max_APDU_Length_Accepted are answered that way, so do not end a callback with
+// an error. The last argument, errorCode, is read only when you return false:
+// set it only where this device knows the read is wrong (here, only State_Text
+// with an index past the end).
 //
-// ADDING AN OBJECT? READ THIS FIRST.
-// The consequence is the opposite of reassuring. These callbacks are not
-// uniformly strict:
-//   - GetPropertyReal / GetPropertyEnumerated / GetPropertyUnsignedInteger match
-//     on object type AND INSTANCE (directly, or via GetCommandable(), which
-//     looks up the exact type+instance pair). A new instance falls through every
-//     one of those checks.
-//   - GetPropertyBool serves Out_Of_Service on object TYPE ONLY, so a new
-//     instance of an existing type gets Out_Of_Service for free.
-// So a half-added object does NOT fail loudly. Its Present_Value errors (that
-// one is in the list above) - but its Object_Name reads back as "undefined" and
-// its Units as no-units, with no error at all. Add two objects that way and BOTH
-// report Object_Name "undefined": duplicate object names within one device, which
-// is a spec violation and a hard BTL failure, and which every scan tool will show
-// you as a healthy object. The device looks fine and is non-conformant.
-//
-// So: when you add an instance, walk EVERY callback below, then read back every
-// required property of the new object and DIFF IT against the existing one. Do
-// not trust "it scanned OK" - that is exactly the failure mode.
+// Adding an object? Most callbacks match on type AND instance (directly, or via
+// GetCommandable() / GetLifeSafetyObject()), so a new instance falls through
+// them silently. TUTORIAL.md "Adding an object - read this first" lists every
+// edit; read back every required property of the new object and compare it
+// with an existing one.
 // -----------------------------------------------------------------------------
 
 // REAL (floating point) - the Analog Input's Present_Value.
@@ -647,7 +614,7 @@ bool GetPropertyReal(const uint32_t deviceInstance, const uint16_t objectType,
                      const uint32_t objectInstance, const uint32_t propertyIdentifier,
                      float* value, const bool useArrayIndex,
                      const uint32_t propertyArrayIndex, uint32_t* errorCode) {
-    (void)errorCode; // see "THE errorCode OUT-PARAMETER" below: every catch-all here declines without naming an error
+    (void)errorCode; // declines without naming an error (see the section 4 header)
     if (deviceInstance != g_deviceInstance) {
         return false;
     }
@@ -709,7 +676,7 @@ bool GetPropertyEnumerated(const uint32_t deviceInstance, const uint16_t objectT
     // Life Safety Point 1 (Amber) / Life Safety Zone 1 (Azure): Present_Value (the
     // latched state), Tracking_Value (the detector's live reading), Reliability,
     // Mode, Silenced and Operation_Expected - all from this example's own state,
-    // moved by the detector (section 1b) and LifeSafetyOperation(). See
+    // moved by the detector (section 3) and LifeSafetyOperation(). See
     // LifeSafetyObjectState for the rules.
     const LifeSafetyObjectState* lifeSafetyObject = GetLifeSafetyObject(objectType, objectInstance);
     if (lifeSafetyObject != NULL) {
@@ -720,8 +687,9 @@ bool GetPropertyEnumerated(const uint32_t deviceInstance, const uint16_t objectT
             // hardware's own health (a broken loop card, say), which takes precedence.
             // This example's detector hardware never fails that way, so: no fault. The
             // SECOND stage is the stack's: its FAULT_LIFE_SAFETY algorithm (armed in
-            // main()) reports MULTI_STATE_FAULT while Present_Value is fault, and the
-            // stack serves that on a read (stack #2359). Do not compute it here.
+            // ConfigureLifeSafetyAlarming()) reports MULTI_STATE_FAULT while
+            // Present_Value is fault, and the stack serves that on a read. Do not
+            // compute it here.
             case PROPERTY_IDENTIFIER_RELIABILITY:     *value = RELIABILITY_NO_FAULT_DETECTED; return true;
             case PROPERTY_IDENTIFIER_MODE:            *value = lifeSafetyObject->mode; return true;
             case PROPERTY_IDENTIFIER_SILENCED:        *value = SilencedStateOf(*lifeSafetyObject); return true;
@@ -766,9 +734,8 @@ bool GetPropertyEnumerated(const uint32_t deviceInstance, const uint16_t objectT
     }
     // Units is REQUIRED on an Analog Input AND on an Analog Output. Serve BOTH.
     // If you only serve the input's, the output does not error - it silently
-    // reports no-units(95), because Units is not in the stack's
-    // valueShouldBeInitialized list and so falls through to a substituted default
-    // (see the note at the top of this section). A setpoint that reads back "no
+    // reports no-units(95), the default the stack substitutes (see the note at the
+    // top of this section). A setpoint that reads back "no
     // units" next to a degC sensor is the kind of thing nobody notices until
     // commissioning.
     if (propertyIdentifier == PROPERTY_IDENTIFIER_UNITS &&
@@ -825,10 +792,6 @@ bool GetPropertyUnsignedInteger(const uint32_t deviceInstance, const uint16_t ob
         return true;
     }
     if (objectType == OBJECT_TYPE_NETWORK_PORT && objectInstance == NETWORK_PORT_INSTANCE) {
-        if (propertyIdentifier == PROPERTY_IDENTIFIER_APDU_LENGTH) {
-            *value = MAX_APDU_LENGTH;
-            return true;
-        }
         if (propertyIdentifier == PROPERTY_IDENTIFIER_REFERENCE_PORT) {
             *value = NETWORK_PORT_REFERENCE_PORT_NONE;
             return true;
@@ -1058,10 +1021,11 @@ bool GetPropertyCharString(const uint32_t deviceInstance, const uint16_t objectT
 }
 
 // -----------------------------------------------------------------------------
-// 2b. Property "set" callbacks - the heart of B-SA (DS-WP-B)
+// 5. Property Set callbacks: accept a client's WriteProperty (DS-WP-B)
 //
-// The stack calls these when a client sends WriteProperty to a commandable
-// output's Present_Value. The value arrives already decoded into the matching
+// The stack calls these when a client sends WriteProperty - here to a
+// commandable output's Present_Value, Analog Input 1's Out_Of_Service and
+// Present_Value, and Amber's and Azure's Mode. The value arrives already decoded into the matching
 // data type, together with the priority (1..16) the client wrote at. We store it
 // in the object's Priority_Array; the stack recomputes Present_Value from the
 // array on the next read. A WriteProperty of NULL relinquishes a slot and arrives
@@ -1153,7 +1117,7 @@ bool SetPropertyEnumerated(const uint32_t deviceInstance, const uint16_t objectT
     // Life Safety Point 1 (Amber) / Life Safety Zone 1 (Azure): Mode is the one
     // writable property (Table 12-18 / 12-19 "W"). It is accepted unconditionally -
     // see the file header's note on Accepted_Modes. Present_Value and
-    // Tracking_Value are NOT writable: only the detector (section 1b) and a
+    // Tracking_Value are NOT writable: only the detector (section 3) and a
     // LifeSafetyOperation move them, so no client can fake or clear an alarm.
     LifeSafetyObjectState* lifeSafetyObject = GetLifeSafetyObject(objectType, objectInstance);
     if (lifeSafetyObject != NULL && propertyIdentifier == PROPERTY_IDENTIFIER_MODE) {
@@ -1235,95 +1199,59 @@ bool SetPropertyNull(const uint32_t deviceInstance, const uint16_t objectType,
 }
 
 // -----------------------------------------------------------------------------
-// Shared password check for DeviceCommunicationControl and ReinitializeDevice.
-// A device with no configured password (DCC_PASSWORD == "") accepts any request.
-// The length is checked first (so the byte compare never reads past the wire
-// buffer, which is NOT null-terminated). The byte loop folds into one accumulator
-// rather than short-circuiting on the first wrong byte, so it does not leak WHERE
-// the password first differs; the length itself is not treated as secret.
-static bool PasswordAccepted(const char* password, uint32_t passwordLength) {
-    const uint32_t requiredLength = (uint32_t)strlen(DCC_PASSWORD);
-    if (requiredLength == 0) {
-        return true; // no password required
-    }
-    if (password == NULL || passwordLength != requiredLength) {
-        return false;
-    }
-    unsigned diff = 0;
-    for (uint32_t i = 0; i < requiredLength; ++i) {
-        diff |= (unsigned)((unsigned char)password[i] ^ (unsigned char)DCC_PASSWORD[i]);
-    }
-    return diff == 0;
-}
-
-// -----------------------------------------------------------------------------
-// 2c. DeviceCommunicationControl callback - the B-ASC addition (DM-DCC-B)
+// 6. DeviceCommunicationControl and ReinitializeDevice: password-checked device
+//    management (DM-DCC-B; DM-RD-B is beyond the B-LSC profile)
+//    https://bacnetstack.com/documentation/using-the-stack/device-communication-control/
+//    https://bacnetstack.com/documentation/using-the-stack/reinitialize-device/
 //
 // A management station sends DeviceCommunicationControl to tell a device to stop
-// or resume communicating - useful to quiet a noisy device during commissioning.
-// The CAS BACnet Stack runs the actual enable/disable state machine (and the
-// optional re-enable timer) for us; this callback's job is to (a) validate the
-// optional password and (b) let the application know what was asked.
+// or resume initiating messages - useful to quiet a noisy device during
+// commissioning - and ReinitializeDevice to restart it. The CAS BACnet Stack runs
+// the enable/disable state machine (and the optional re-enable timer) and the
+// restart exchange; these callbacks check the optional password and tell the
+// application what was asked.
+//
+// Return true to accept. On a false return, set *errorCode to the error you
+// mean, on every path. If you leave it unset, DeviceCommunicationControl answers
+// SECURITY / password-failure (the stack presets that code) and
+// ReinitializeDevice answers SERVICES / service-request-denied.
+// DeviceCommunicationControl sends optional-functionality-not-supported and
+// service-request-denied as SERVICES errors, and any other code as SECURITY /
+// password-failure.
+//
+// Both callbacks check the password set with --dcc-password (g_dccPassword) with
+// the shared CASExampleHelper::PasswordMatches(); with none set, any request is
+// accepted.
+// -----------------------------------------------------------------------------
+
+// DeviceCommunicationControl (DM-DCC-B).
 //
 //   enableDisable: 0 = enable (resume), 1 = disable (stop initiating AND
 //                  responding), 2 = disable-initiation (keep responding).
 //   useTimeDuration/timeDuration: if set, the device auto-re-enables after
 //                  timeDuration minutes. The stack handles that timer.
 //
-// Return true to accept (the stack then applies the new communication state), or
-// false with *errorCode = password-failure to reject a bad password.
-//
 // NOTE (Protocol_Revision >= 20): the plain "disable" value (1) is DEPRECATED.
 // Even if this callback accepts it, the stack rejects the request with
 // service-request-denied - the standard now expects "disable-initiation" (2)
-// (the device keeps answering reads but stops initiating). So at rev 24 only
-// enable (0) and disable-initiation (2) actually take effect.
-// -----------------------------------------------------------------------------
+// (the device keeps answering reads but stops initiating). So at revision 30
+// only enable (0) and disable-initiation (2) actually take effect.
 bool DeviceCommunicationControl(const uint32_t deviceInstance, const uint8_t enableDisable,
                                 const char* password, const uint8_t passwordLength,
                                 const bool useTimeDuration, const uint16_t timeDuration,
                                 uint32_t* errorCode) {
     if (deviceInstance != g_deviceInstance) {
-        // Not our device. Set *errorCode even here - see the note at the end of
-        // this function: a false return with *errorCode unset ships
-        // "Error Code = success(84)", which is meaningless on the wire.
+        // Not our device. Set *errorCode on every false return (section 6 header).
         *errorCode = ERROR_CODE_OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED;
         return false;
     }
-
-    // Check the password if this device requires one. A device with no configured
-    // password (DCC_PASSWORD == "") accepts any request.
-    //
-    // Compare by LENGTH FIRST, then bytes. The reason is not buffer safety - the
-    // stack hands us a null-terminated string - it is that a BACnet
-    // CharacterString may legitimately contain embedded NULs, and strcmp would
-    // silently compare only up to the first one. Never strcmp a wire string.
-    //
-    // On a mismatch we set *errorCode = password-failure, and the stack pairs
-    // that specific code with Error Class = SECURITY (clause 16.1.1.3.1).
-    //
-    // NOTE ON SECURITY, because this is a tutorial and the honest answer matters:
-    // a DCC password crosses the wire in PLAINTEXT. This is not a security
-    // boundary - it is a guard against accidents. Anyone who can time this
-    // compare can simply sniff the password instead. If you need real protection,
-    // use BACnet/SC. (Do not read the accumulator loop below as a constant-time
-    // compare: the printf on the reject path dwarfs any timing signal it removes.)
-    const size_t requiredLength = strlen(DCC_PASSWORD);
-    if (requiredLength > 0) {
-        bool matches = (password != NULL) && (passwordLength == requiredLength);
-        if (matches) {
-            for (size_t i = 0; i < requiredLength; ++i) {
-                if (password[i] != DCC_PASSWORD[i]) {
-                    matches = false;
-                    break;
-                }
-            }
-        }
-        if (!matches) {
-            printf("DeviceCommunicationControl: REJECTED (password failure)\n");
-            *errorCode = ERROR_CODE_PASSWORD_FAILURE;
-            return false;
-        }
+    // On a mismatch, password-failure: the stack pairs that code with Error Class
+    // SECURITY (clause 16.1.1.3.1). The password crosses the wire in plaintext: a
+    // guard against accidents, not a security boundary.
+    if (!CASExampleHelper::PasswordMatches(password, passwordLength, g_dccPassword)) {
+        printf("DeviceCommunicationControl: REJECTED (password failure)\n");
+        *errorCode = ERROR_CODE_PASSWORD_FAILURE;
+        return false;
     }
 
     // NOTE: the stack applies the deprecation rule AFTER this callback. For the
@@ -1340,24 +1268,8 @@ bool DeviceCommunicationControl(const uint32_t deviceInstance, const uint8_t ena
         printf("DeviceCommunicationControl: %s (indefinitely)\n", action);
     }
     // Accept. Nothing to write to *errorCode on the success path.
-    //
-    // IMPORTANT, AND IT IS NOT WHAT YOU WOULD GUESS: this callback MUST set
-    // *errorCode on EVERY `false` return. The DCC path has no default. The stack
-    // pre-initialises errorCode to BACnetErrorCode::success (which is 84, NOT 0)
-    // and then, on a false return, does:
-    //     if (errorCode == passwordFailure) -> Error Class SECURITY
-    //     else                              -> Error Class SERVICES, code = errorCode
-    // So returning false without setting *errorCode puts the literal nonsense
-    // "Error Class = SERVICES, Error Code = success(84)" on the wire.
-    //
-    // This differs from the SetProperty* callbacks, which DO have a sensible
-    // fallback (writeAccessDenied) - so do not carry the habit across.
     return true;
 }
-
-// -----------------------------------------------------------------------------
-// 2d. The remaining B-AAC service callbacks
-// -----------------------------------------------------------------------------
 
 // ReinitializeDevice (DM-RD-B). A management station asks the device to restart.
 // reinitializedState: 0 = COLDSTART, 1 = WARMSTART (2..6 are backup/restore states
@@ -1368,12 +1280,12 @@ bool ReinitializeDevice(const uint32_t deviceInstance, const uint32_t reinitiali
                         const char* password, const uint32_t passwordLength,
                         uint32_t* errorCode) {
     if (deviceInstance != g_deviceInstance) {
-        // Not our device. Set *errorCode even here (see the DCC note): an unset
-        // false return ships the meaningless "Error Code = success(84)".
+        // Not our device. Set *errorCode on every false return (section 6 header).
         *errorCode = ERROR_CODE_OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED;
         return false;
     }
-    if (!PasswordAccepted(password, passwordLength)) {
+    // Same password as DeviceCommunicationControl; it crosses the wire in plaintext.
+    if (!CASExampleHelper::PasswordMatches(password, passwordLength, g_dccPassword)) {
         printf("ReinitializeDevice: REJECTED (password failure)\n");
         *errorCode = ERROR_CODE_PASSWORD_FAILURE;
         return false;
@@ -1406,72 +1318,74 @@ bool ReinitializeDevice(const uint32_t deviceInstance, const uint32_t reinitiali
     return false;
 }
 
+// -----------------------------------------------------------------------------
+// 7. The device clock: Local_Date, Local_Time and time synchronisation
+//    (DM-TS-B, DM-UTC-B - beyond the B-LSC profile)
+//    https://bacnetstack.com/documentation/platforms/time/
+// -----------------------------------------------------------------------------
+
+// The device's clock (DM-TS-B / DM-UTC-B). Local_Date and Local_Time (Device
+// properties 56 and 57) are this device's local clock: the host's wall clock plus
+// common/'s clock offset, the correction the last TimeSynchronization or
+// UTCTimeSynchronization applied (SetSystemTime below). Enabling either service
+// makes the stack list both in the Device's Property_List (135-2024 Table 12-13
+// footnotes 3 and 4), but the application must serve them - the stack does not
+// invent them. common/ hands the stack the same clock (its GetSystemTime
+// callback), so event time stamps and COV lifetimes follow a sync too. A real
+// device would set its RTC instead of keeping an offset.
+
+static bool GetDeviceLocalTm(struct tm* deviceLocalTm) {
+    const time_t deviceNow = CASExampleHelper::GetDeviceTime();
+#if defined(_WIN32)
+    return localtime_s(deviceLocalTm, &deviceNow) == 0;
+#else
+    return localtime_r(&deviceNow, deviceLocalTm) != NULL;
+#endif
+}
+
 // SetSystemTime (DM-TS-B and DM-UTC-B). The stack executes both
 // TimeSynchronization and UTCTimeSynchronization and, after converting UTC to
 // local time for the UTC variant, calls this one callback so the application can
-// set its clock. A real device would set its RTC; here we remember the value so
-// Local_Date / Local_Time read it back (below). The matching GetSystemTime
-// callback (used for notification time stamps and event time delays) is
-// registered by the shared helper.
-//
-// Local_Date / Local_Time: enabling either TimeSynchronization service makes the
-// stack list both in the Device's Property_List (135-2024 Table 12-13 footnotes 3
-// and 4), but the stack does not serve them - the GetPropertyDate /
-// GetPropertyTime callbacks below do, from g_syncedDateTime. It starts seeded from
-// the host clock (InitSyncedDateTimeFromHost, called once at start-up), so a read
-// before any TimeSynchronization still answers. Without these callbacks both reads
-// failed with value-not-initialized (found by the discovery Wire Test).
-struct SyncedDateTime {
-    bool valid = false;
-    uint8_t yearMinus1900 = 0, month = 1, day = 1, weekday = 1;
-    uint8_t hour = 0, minute = 0, second = 0, hundredthSecond = 0;
-};
-static SyncedDateTime g_syncedDateTime;
-
-// Seed g_syncedDateTime from the host OS clock. ON REAL HARDWARE read the
-// device's own RTC instead.
-static void InitSyncedDateTimeFromHost() {
-    const time_t now = time(NULL);
-    struct tm parts;
-#if defined(_WIN32)
-    localtime_s(&parts, &now);
-#else
-    localtime_r(&now, &parts);
-#endif
-    g_syncedDateTime.yearMinus1900 = (uint8_t)parts.tm_year;
-    g_syncedDateTime.month = (uint8_t)(parts.tm_mon + 1);
-    g_syncedDateTime.day = (uint8_t)parts.tm_mday;
-    // BACnet weekday is 1=Monday..7=Sunday; struct tm's tm_wday is 0=Sunday..6=Saturday.
-    g_syncedDateTime.weekday = (uint8_t)(parts.tm_wday == 0 ? 7 : parts.tm_wday);
-    g_syncedDateTime.hour = (uint8_t)parts.tm_hour;
-    g_syncedDateTime.minute = (uint8_t)parts.tm_min;
-    g_syncedDateTime.second = (uint8_t)parts.tm_sec;
-    g_syncedDateTime.hundredthSecond = 0;
-    g_syncedDateTime.valid = true;
-}
-
+// set its clock. This example sets its device clock (common/'s SetClockOffsetSeconds):
+// Local_Date / Local_Time follow the synchronised time from the next read.
 bool SetSystemTime(const uint32_t deviceInstance, const uint8_t year, const uint8_t month,
                    const uint8_t day, const uint8_t weekday, const uint8_t hour,
                    const uint8_t minute, const uint8_t second, const uint8_t hundrethSeconds) {
+    (void)weekday;
+    (void)hundrethSeconds;
     if (deviceInstance != g_deviceInstance) {
         return false;
     }
-    g_syncedDateTime.yearMinus1900 = year;
-    g_syncedDateTime.month = month;
-    g_syncedDateTime.day = day;
-    g_syncedDateTime.weekday = weekday;
-    g_syncedDateTime.hour = hour;
-    g_syncedDateTime.minute = minute;
-    g_syncedDateTime.second = second;
-    g_syncedDateTime.hundredthSecond = hundrethSeconds;
-    g_syncedDateTime.valid = true;
-    // BACnet dates count years from 1900 (year value 0 == 1900).
-    printf("SetSystemTime: %04u-%02u-%02u %02u:%02u:%02u (Local_Date/Local_Time now read this back)\n",
-           1900u + year, month, day, hour, minute, second);
+    // A time sync names one specific moment; a wildcard (255) field cannot set a clock.
+    const uint8_t UNSPECIFIED = 255;
+    if (year == UNSPECIFIED || month == UNSPECIFIED || day == UNSPECIFIED ||
+        hour == UNSPECIFIED || minute == UNSPECIFIED || second == UNSPECIFIED) {
+        printf("SetSystemTime: ignored - the date or time has an unspecified field\n");
+        return false;
+    }
+    // BACnet dates count years from 1900 (year value 0 == 1900), as struct tm does.
+    struct tm requestedTm;
+    memset(&requestedTm, 0, sizeof(requestedTm));
+    requestedTm.tm_year = year;
+    requestedTm.tm_mon = month - 1;
+    requestedTm.tm_mday = day;
+    requestedTm.tm_hour = hour;
+    requestedTm.tm_min = minute;
+    requestedTm.tm_sec = second;
+    requestedTm.tm_isdst = -1; // let the C library decide whether DST applies
+    const time_t requestedTime = mktime(&requestedTm);
+    if (requestedTime == (time_t)-1) {
+        printf("SetSystemTime: ignored - %04u-%02u-%02u %02u:%02u:%02u is not a valid local time\n",
+               1900u + year, month, day, hour, minute, second);
+        return false;
+    }
+    CASExampleHelper::SetClockOffsetSeconds((int64_t)(requestedTime - time(NULL)));
+    printf("SetSystemTime: %04u-%02u-%02u %02u:%02u:%02u (device clock is now %lld s from the host clock)\n",
+           1900u + year, month, day, hour, minute, second, (long long)CASExampleHelper::GetClockOffsetSeconds());
     return true;
 }
 
-// GET - Local_Date / Local_Time, from g_syncedDateTime (see above).
+// Device Local_Date (56), from the device clock above.
 bool GetPropertyDate(const uint32_t deviceInstance, const uint16_t objectType,
                      const uint32_t objectInstance, const uint32_t propertyIdentifier,
                      uint8_t* yearMinus1900, uint8_t* month, uint8_t* day, uint8_t* weekday,
@@ -1481,17 +1395,22 @@ bool GetPropertyDate(const uint32_t deviceInstance, const uint16_t objectType,
     (void)propertyArrayIndex;
     (void)errorCode;
     if (deviceInstance != g_deviceInstance || objectType != OBJECT_TYPE_DEVICE ||
-        objectInstance != g_deviceInstance ||
-        propertyIdentifier != PROPERTY_IDENTIFIER_LOCAL_DATE || !g_syncedDateTime.valid) {
+        objectInstance != g_deviceInstance || propertyIdentifier != PROPERTY_IDENTIFIER_LOCAL_DATE) {
         return false;
     }
-    *yearMinus1900 = g_syncedDateTime.yearMinus1900;
-    *month = g_syncedDateTime.month;
-    *day = g_syncedDateTime.day;
-    *weekday = g_syncedDateTime.weekday;
+    struct tm deviceLocalTm;
+    if (!GetDeviceLocalTm(&deviceLocalTm)) {
+        return false;
+    }
+    *yearMinus1900 = (uint8_t)deviceLocalTm.tm_year;
+    *month = (uint8_t)(deviceLocalTm.tm_mon + 1);
+    *day = (uint8_t)deviceLocalTm.tm_mday;
+    // tm_wday is 0=Sunday..6=Saturday; BACnetWeekday is 1=Monday..7=Sunday.
+    *weekday = (uint8_t)(((deviceLocalTm.tm_wday + 6) % 7) + 1);
     return true;
 }
 
+// Device Local_Time (57), from the device clock above.
 bool GetPropertyTime(const uint32_t deviceInstance, const uint16_t objectType,
                      const uint32_t objectInstance, const uint32_t propertyIdentifier,
                      uint8_t* hour, uint8_t* minute, uint8_t* second, uint8_t* hundredthSecond,
@@ -1501,16 +1420,24 @@ bool GetPropertyTime(const uint32_t deviceInstance, const uint16_t objectType,
     (void)propertyArrayIndex;
     (void)errorCode;
     if (deviceInstance != g_deviceInstance || objectType != OBJECT_TYPE_DEVICE ||
-        objectInstance != g_deviceInstance ||
-        propertyIdentifier != PROPERTY_IDENTIFIER_LOCAL_TIME || !g_syncedDateTime.valid) {
+        objectInstance != g_deviceInstance || propertyIdentifier != PROPERTY_IDENTIFIER_LOCAL_TIME) {
         return false;
     }
-    *hour = g_syncedDateTime.hour;
-    *minute = g_syncedDateTime.minute;
-    *second = g_syncedDateTime.second;
-    *hundredthSecond = g_syncedDateTime.hundredthSecond;
+    struct tm deviceLocalTm;
+    if (!GetDeviceLocalTm(&deviceLocalTm)) {
+        return false;
+    }
+    *hour = (uint8_t)deviceLocalTm.tm_hour;
+    *minute = (uint8_t)deviceLocalTm.tm_min;
+    *second = (uint8_t)deviceLocalTm.tm_sec;
+    *hundredthSecond = 0;
     return true;
 }
+
+// -----------------------------------------------------------------------------
+// 8. AcknowledgeAlarm: an operator acknowledges an alarm (AE-ACK-B)
+//    https://bacnetstack.com/documentation/using-the-stack/cov-alarms-trends/
+// -----------------------------------------------------------------------------
 
 // AcknowledgeAlarm (AE-ACK-B) - "Maintain a list of unacknowledged alarms / events"
 // and "Notifying other recipients that the acknowledgment has been received"
@@ -1521,7 +1448,7 @@ bool GetPropertyTime(const uint32_t deviceInstance, const uint16_t objectType,
 // and that 'Event State Acknowledged' matches it. Only then does it set the
 // Acked_Transitions bit, answer SimpleACK and send the ACK_NOTIFICATION to the same
 // recipients the alarm went to. So this callback runs BEFORE that check - it is told
-// about an attempt, not a success. (Same finding as B-AAC-CPP 1.4.0.)
+// about an attempt, not a success.
 //
 // What the callback is for: the application's own say. Return false with *errorCode
 // set (the stack pairs it with Error Class SERVICES) to refuse - SERVICE_REQUEST_DENIED
@@ -1558,14 +1485,18 @@ bool AcknowledgeAlarm(const uint32_t deviceInstance, const uint32_t acknowledgin
     return true; // accept; the stack decides whether the acknowledgement matches the alarm
 }
 
+// -----------------------------------------------------------------------------
+// 9. LifeSafetyOperation: an operator silences, unsilences or resets (AE-LS-B)
+//    https://bacnetstack.com/documentation/bibbs/ae-ls-b/
+// -----------------------------------------------------------------------------
+
 // LifeSafetyOperation (AE-LS-B, cl. 13.13) - "Execution of all forms of life safety
 // operations" (L.5.2). An operator silences the sounders and strobes, unsilences them,
 // or resets a latched alarm. The STACK checks that a named object exists
 // (UNKNOWN_OBJECT) and that the 'Request' is a standard operation; whether the
-// operation fits the object's CURRENT STATE is this callback's decision (the stack's
-// own comment on the processor: "that check is ENTIRELY delegated to
-// CallbackLifeSafetyOperation"). A false return with *errorCode set is sent as Error
-// Class OBJECT with that code (SERVICES for SERVICE_REQUEST_DENIED).
+// operation fits the object's CURRENT STATE is left entirely to this callback. A
+// false return with *errorCode set is sent as Error Class OBJECT with that code
+// (SERVICES for SERVICE_REQUEST_DENIED).
 //
 // What each request does here:
 //   SILENCE / _AUDIBLE / _VISUAL, UNSILENCE / _AUDIBLE / _VISUAL - set or clear the
@@ -1690,6 +1621,15 @@ bool LifeSafetyOperation(const uint32_t deviceInstance, const uint32_t requestin
     return true;
 }
 
+
+// -----------------------------------------------------------------------------
+// 10. Device setup: the steps main() runs, one function each
+//
+// main() (section 11) calls these in order. Every stack setup call returns a
+// bool; a real device should always check it, so this example does too: each
+// function prints what failed and returns false, and main() then exits.
+// -----------------------------------------------------------------------------
+
 // Build the 6-octet BACnet/IP connection string for the LOCAL SUBNET BROADCAST:
 // the directed broadcast address (IP | ~mask) followed by the UDP port in network
 // byte order. (When the mask is 0.0.0.0 - the helper's fallback - this collapses to
@@ -1703,201 +1643,186 @@ static void LocalBroadcastConnString(uint8_t out[6]) {
     out[5] = (uint8_t)(g_bacnetIpUdpPort & 0xFF);
 }
 
-// -----------------------------------------------------------------------------
-// 3. main()
-// -----------------------------------------------------------------------------
-int main(int argc, char** argv) {
-    // Show printf output immediately, even when stdout is piped to a file.
-    setvbuf(stdout, NULL, _IONBF, 0);
-
-    // --- Load the CAS BACnet Stack -------------------------------------------
-    // Required in every link mode (source/static/DLL) before any other
-    // BACnetStack_* call - see CASBACnetStackAdapter.h. In DLL mode this is the
-    // step that actually resolves the symbols; skipping it there is a null-pointer
-    // call, not a silent no-op, so it comes before even --version (which calls
-    // BACnetStack_GetAPIMajorVersion() to print the linked stack's version).
-    if (!LoadBACnetFunctions()) {
-        fprintf(stderr, "Error: failed to load the CAS BACnet Stack: %s\n",
-                CASBACnetStackAdapter_LastError());
-        return 1;
-    }
-
-    // g_firmwareRevision (Device object property 44) - see its own doc
-    // comment above for why this is the STACK's version, not this example's
-    // own (that's Application_Software_Version/APP_VERSION instead). Must
-    // happen after LoadBACnetFunctions() (these getters ARE some of the
-    // functions it loads) and before the Device object is ever readable.
-    {
-        char buf[32];
-        snprintf(buf, sizeof(buf), "%u.%u.%u.%u",
-                 BACnetStack_GetAPIMajorVersion(), BACnetStack_GetAPIMinorVersion(),
-                 BACnetStack_GetAPIPatchVersion(), BACnetStack_GetAPIBuildVersion());
-        g_firmwareRevision = buf;
-    }
-
-    // --- Command line + version --------------------------------------------
-    // --help / --version print and exit, so handle them before we bind a socket
-    // or touch the stack.
-    // The help lists only the options this example reads: no --dcc-password (the
-    // DeviceCommunicationControl / ReinitializeDevice password is DCC_PASSWORD in
-    // this file, not a command-line option), and --deviceName (read below).
-    if (CASExampleHelper::HandleHelpAndVersionArgs(argc, argv, APP_NAME, APP_VERSION,
-                                                   false,   // no --dcc-password
-                                                   true)) { // --deviceName
-        return 0;
-    }
-    const uint16_t port = CASExampleHelper::ParsePortArg(argc, argv, 47808);
-    g_deviceInstance = CASExampleHelper::ParseDeviceIdArg(argc, argv, g_deviceInstance);
-    g_deviceName = CASExampleHelper::ParseDeviceNameArg(argc, argv, DEVICE_NAME);
-    CASExampleHelper::ParseXmlLogArg(argc, argv); // --xml: dump every RX/TX frame as XML instead of one line (off by default)
-    CASExampleHelper::PrintVersion(APP_NAME, APP_VERSION);
-
-    // --- Bind the BACnet/IP socket -----------------------------------------
-    if (!CASExampleHelper::SetupUDP(port)) {
-        return 1;
-    }
-
-    // Capture the BACnet/IP addressing the Network Port object will report.
-    g_bacnetIpUdpPort = port;
-    if (!CASExampleHelper::GetLocalIPv4(g_ipAddress, g_ipSubnetMask)) {
-        printf("FYI: could not read a local IPv4 address; Network Port IP_Address "
-               "will report 0.0.0.0.\n");
-    }
-
-    // --- Register callbacks -------------------------------------------------
+// --- Register callbacks -----------------------------------------------------
+static void RegisterCallbacks() {
     // Tell the helper which Network Port object owns the socket it just bound.
     // The stack identifies a link by its Network Port INSTANCE, so the transport
     // callbacks (and the start-up I-Am) have to name the one added below.
     CASExampleHelper::SetNetworkPortInstance(NETWORK_PORT_INSTANCE);
     // The transport + time callbacks are shared boilerplate.
     CASExampleHelper::RegisterCommonCallbacks();
-    // The property callbacks are specific to this example.
+    // The property callbacks are specific to this example (sections 4 and 5).
+    // https://bacnetstack.com/documentation/api-reference/property-callbacks/
     BACnetStack_RegisterCallbackGetPropertyReal(GetPropertyReal);
     BACnetStack_RegisterCallbackGetPropertyEnumerated(GetPropertyEnumerated);
     BACnetStack_RegisterCallbackGetPropertyUnsignedInteger(GetPropertyUnsignedInteger);
     BACnetStack_RegisterCallbackGetPropertyCharacterString(GetPropertyCharString);
     BACnetStack_RegisterCallbackGetPropertyBool(GetPropertyBool);
     BACnetStack_RegisterCallbackGetPropertyOctetString(GetPropertyOctetString);
-    // Local_Date / Local_Time (listed because TimeSynchronization is executed),
-    // seeded from the host clock until a TimeSynchronization arrives.
+    // Local_Date / Local_Time (listed because TimeSynchronization is executed):
+    // the device clock, the host clock plus the last TimeSynchronization's offset.
     BACnetStack_RegisterCallbackGetPropertyDate(GetPropertyDate);
     BACnetStack_RegisterCallbackGetPropertyTime(GetPropertyTime);
-    InitSyncedDateTimeFromHost();
-    // The "set" callbacks accept WriteProperty (DS-WP-B) to the commandable
-    // outputs. One callback per written data type, plus the NULL callback that
-    // relinquishes a priority slot.
+    // The "set" callbacks accept WriteProperty (DS-WP-B). One callback per
+    // written data type, plus the NULL callback that relinquishes a priority slot.
     BACnetStack_RegisterCallbackSetPropertyReal(SetPropertyReal);
     BACnetStack_RegisterCallbackSetPropertyBool(SetPropertyBool);
     BACnetStack_RegisterCallbackSetPropertyEnumerated(SetPropertyEnumerated);
     BACnetStack_RegisterCallbackSetPropertyUnsignedInteger(SetPropertyUnsignedInteger);
     BACnetStack_RegisterCallbackSetPropertyNull(SetPropertyNull);
-    // Device-management callbacks (B-ASC + the B-AAC additions).
+    // Device-management, alarm and life-safety callbacks (sections 6 to 9).
     BACnetStack_RegisterCallbackDeviceCommunicationControl(DeviceCommunicationControl); // DM-DCC-B
-    BACnetStack_RegisterCallbackReinitializeDevice(ReinitializeDevice);                 // DM-RD-B
-    BACnetStack_RegisterCallbackSetSystemTime(SetSystemTime);              // DM-TS-B / DM-UTC-B
+    BACnetStack_RegisterCallbackReinitializeDevice(ReinitializeDevice);                 // DM-RD-B (beyond B-LSC)
+    BACnetStack_RegisterCallbackSetSystemTime(SetSystemTime);              // DM-TS-B / DM-UTC-B (beyond B-LSC)
     BACnetStack_RegisterCallbackAcknowledgeAlarm(AcknowledgeAlarm);                     // AE-ACK-B
-    // AE-LS-B: executing LifeSafetyOperation (silence / unsilence / reset). The
-    // service is compiled in by CMakeLists.txt (STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION);
-    // a stack built without it logs "This feature was not compiled" here, and
-    // enabling the service below then fails, so the example stops at start-up
-    // rather than advertise a service it cannot execute.
+    // AE-LS-B: executing LifeSafetyOperation (silence / unsilence / reset). A
+    // stack built without STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION logs "This
+    // feature was not compiled" here, and enabling the service in
+    // EnableServices() then fails, so the example stops at start-up rather than
+    // advertise a service it cannot execute.
     BACnetStack_RegisterCallbackLifeSafetyOperation(LifeSafetyOperation);
+}
 
-    // --- Create the device --------------------------------------------------
-    if (!BACnetStack_AddDevice(g_deviceInstance)) {
-        printf("Error: Failed to add the Device %u.\n", g_deviceInstance);
-        return 1;
+// --- Enable the services ----------------------------------------------------
+static bool EnableServices() {
+    // Enable the services a B-LSC must execute, and the five this example offers
+    // beyond the profile (marked "beyond B-LSC"). We set each one explicitly so
+    // the profile requirements are obvious.
+    //
+    // The stack's STACK_OPTION_PROFILE_B_LSC preset compiles in only what B-LSC
+    // requires. ReadPropertyMultiple and WritePropertyMultiple are in every
+    // build, but ReinitializeDevice and the two time synchronizations are not:
+    // a product built from the preset must also define
+    // STACK_OPTION_DM_RD_REINITIALIZE_DEVICE and STACK_OPTION_TIME_SYNCHRONIZATION,
+    // or delete those three rows (and their callbacks). Enabling a service the
+    // stack was built without fails, and the example stops here. README.md
+    // "Build" has the full list of options.
+    //   https://bacnetstack.com/documentation/configuration/presets/
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_READ_PROPERTY, true)) {
+        printf("Error: Failed to enable the ReadProperty (DS-RP-B) service.\n");
+        return false;
     }
-
-    // Enable the services a B-LSC must execute. We set each one explicitly so the
-    // profile requirements are obvious. Numbers verified against
-    // BACnetServicesSupported.h at the pin (see the runbook's §10 table).
-    const struct { uint32_t service; const char* name; } services[] = {
-        { SERVICE_READ_PROPERTY,                 "ReadProperty (DS-RP-B)" },
-        { SERVICE_READ_PROPERTY_MULTIPLE,        "ReadPropertyMultiple (DS-RPM-B)" },
-        { SERVICE_WRITE_PROPERTY,                "WriteProperty (DS-WP-B)" },
-        { SERVICE_WRITE_PROPERTY_MULTIPLE,       "WritePropertyMultiple (DS-WPM-B)" },
-        { SERVICE_SUBSCRIBE_COV,                 "SubscribeCOV (DS-COV-B)" },
-        { SERVICE_DEVICE_COMMUNICATION_CONTROL,  "DeviceCommunicationControl (DM-DCC-B)" },
-        { SERVICE_REINITIALIZE_DEVICE,           "ReinitializeDevice (DM-RD-B)" },
-        { SERVICE_TIME_SYNCHRONIZATION,          "TimeSynchronization (DM-TS-B)" },
-        { SERVICE_UTC_TIME_SYNCHRONIZATION,      "UTCTimeSynchronization (DM-UTC-B)" },
-        { SERVICE_ACKNOWLEDGE_ALARM,             "AcknowledgeAlarm (AE-ACK-B)" },
-        { SERVICE_GET_EVENT_INFORMATION,         "GetEventInformation (AE-INFO-B)" },
-        { SERVICE_CONFIRMED_EVENT_NOTIFICATION,  "ConfirmedEventNotification (AE-LS-B)" },
-        { SERVICE_UNCONFIRMED_EVENT_NOTIFICATION,"UnconfirmedEventNotification (AE-LS-B)" },
-        // LifeSafetyOperation: AE-LS-B lists it under Execute (135-2024 K.2.13,
-        // "able to process silence and reset operations on its life safety
-        // objects"). Needs STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION - see
-        // CMakeLists.txt; since stack #3031 enabling a compiled-out service fails.
-        { SERVICE_LIFE_SAFETY_OPERATION,         "LifeSafetyOperation (AE-LS-B) - build the stack with STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION" },
-    };
-    for (size_t i = 0; i < sizeof(services) / sizeof(services[0]); ++i) {
-        if (!BACnetStack_SetServiceEnabled(g_deviceInstance, services[i].service, true)) {
-            printf("Error: Failed to enable the %s service.\n", services[i].name);
-            return 1;
-        }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_READ_PROPERTY_MULTIPLE, true)) {
+        printf("Error: Failed to enable the ReadPropertyMultiple (DS-RPM-B, beyond B-LSC) service.\n");
+        return false;
+    }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_WRITE_PROPERTY, true)) {
+        printf("Error: Failed to enable the WriteProperty (DS-WP-B) service.\n");
+        return false;
+    }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_WRITE_PROPERTY_MULTIPLE, true)) {
+        printf("Error: Failed to enable the WritePropertyMultiple (DS-WPM-B, beyond B-LSC) service.\n");
+        return false;
+    }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_SUBSCRIBE_COV, true)) {
+        printf("Error: Failed to enable the SubscribeCOV (DS-COV-B) service.\n");
+        return false;
+    }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_DEVICE_COMMUNICATION_CONTROL, true)) {
+        printf("Error: Failed to enable the DeviceCommunicationControl (DM-DCC-B) service.\n");
+        return false;
+    }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_REINITIALIZE_DEVICE, true)) {
+        printf("Error: Failed to enable the ReinitializeDevice (DM-RD-B, beyond B-LSC) service (build the stack with STACK_OPTION_DM_RD_REINITIALIZE_DEVICE).\n");
+        return false;
+    }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_TIME_SYNCHRONIZATION, true)) {
+        printf("Error: Failed to enable the TimeSynchronization (DM-TS-B, beyond B-LSC) service (build the stack with STACK_OPTION_TIME_SYNCHRONIZATION).\n");
+        return false;
+    }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_UTC_TIME_SYNCHRONIZATION, true)) {
+        printf("Error: Failed to enable the UTCTimeSynchronization (DM-UTC-B, beyond B-LSC) service (build the stack with STACK_OPTION_TIME_SYNCHRONIZATION).\n");
+        return false;
+    }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_ACKNOWLEDGE_ALARM, true)) {
+        printf("Error: Failed to enable the AcknowledgeAlarm (AE-ACK-B) service.\n");
+        return false;
+    }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_GET_EVENT_INFORMATION, true)) {
+        printf("Error: Failed to enable the GetEventInformation (AE-INFO-B) service.\n");
+        return false;
+    }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_CONFIRMED_EVENT_NOTIFICATION, true)) {
+        printf("Error: Failed to enable the ConfirmedEventNotification (AE-LS-B) service.\n");
+        return false;
+    }
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_UNCONFIRMED_EVENT_NOTIFICATION, true)) {
+        printf("Error: Failed to enable the UnconfirmedEventNotification (AE-LS-B) service.\n");
+        return false;
+    }
+    // LifeSafetyOperation: AE-LS-B lists it under Execute (135-2024 K.2.13,
+    // "able to process silence and reset operations on its life safety
+    // objects"). Enabling a service the stack was built without fails.
+    if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_LIFE_SAFETY_OPERATION, true)) {
+        printf("Error: Failed to enable the LifeSafetyOperation (AE-LS-B) service (build the stack with STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION).\n");
+        return false;
     }
 
     // Discovery: Who-Is/I-Am (DM-DDB-B) and Who-Has/I-Have (DM-DOB-B).
     //
-    // These need enabling even though the device already ANSWERS them. The
-    // stack's service defaults are whoIs + whoHas + readProperty only
-    // (BACnetDBDevice.cpp) - iAm and iHave are left FALSE. Who-Is is answered and
-    // the start-up I-Am is sent regardless, because neither is gated on the bit;
-    // but Protocol_Services_Supported is emitted verbatim from that bitstring, so
-    // without these calls the device DOES I-Am and I-Have while telling every
-    // client it supports neither. The README claims DM-DDB-B and DM-DOB-B; this
+    // These need enabling even though the device already ANSWERS them. By
+    // default the stack enables only Who-Is, Who-Has and ReadProperty. Who-Is is
+    // answered and the start-up I-Am is sent regardless, but
+    // Protocol_Services_Supported lists only the enabled services, so without
+    // these calls the device sends I-Am and I-Have while telling every client it
+    // supports neither. The README claims DM-DDB-B and DM-DOB-B; this
     // is what makes the claim true on the wire.
     if (!BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_WHO_IS, true) ||
         !BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_I_AM, true) ||
         !BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_WHO_HAS, true) ||
         !BACnetStack_SetServiceEnabled(g_deviceInstance, SERVICE_I_HAVE, true)) {
         printf("Error: Failed to enable the discovery services (Who-Is/I-Am, Who-Has/I-Have).\n");
-        return 1;
+        return false;
     }
-    // --- Add the read-only sensor objects -----------------------------------
-    // Every stack setup call returns a bool; a real device should always check
-    // it, so this example does too.
+    return true;
+}
+
+// --- Add the sensor, output and life-safety objects -------------------------
+static bool AddSensorOutputAndLifeSafetyObjects() {
+    // The read-only sensors.
     if (!BACnetStack_AddObject(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT, ANALOG_INPUT_INSTANCE)) {
         printf("Error: Failed to add Analog Input %u (Bronze).\n", ANALOG_INPUT_INSTANCE);
-        return 1;
+        return false;
     }
     if (!BACnetStack_AddObject(g_deviceInstance, OBJECT_TYPE_BINARY_INPUT, BINARY_INPUT_INSTANCE)) {
         printf("Error: Failed to add Binary Input %u (Emerald).\n", BINARY_INPUT_INSTANCE);
-        return 1;
+        return false;
     }
     if (!BACnetStack_AddObject(g_deviceInstance, OBJECT_TYPE_MULTI_STATE_INPUT, MULTI_STATE_INPUT_INSTANCE)) {
         printf("Error: Failed to add Multi-State Input %u (Hot Pink).\n", MULTI_STATE_INPUT_INSTANCE);
-        return 1;
+        return false;
     }
 
-    // --- Add the commandable OUTPUT objects (the B-SA additions) -------------
-    // These accept WriteProperty. We make each one commandable below.
+    // The commandable OUTPUT objects. These accept WriteProperty;
+    // MakeOutputsCommandable() states their commandable contract.
     if (!BACnetStack_AddObject(g_deviceInstance, OBJECT_TYPE_ANALOG_OUTPUT, ANALOG_OUTPUT_INSTANCE)) {
         printf("Error: Failed to add Analog Output %u (Chartreuse).\n", ANALOG_OUTPUT_INSTANCE);
-        return 1;
+        return false;
     }
     if (!BACnetStack_AddObject(g_deviceInstance, OBJECT_TYPE_BINARY_OUTPUT, BINARY_OUTPUT_INSTANCE)) {
         printf("Error: Failed to add Binary Output %u (Fuchsia).\n", BINARY_OUTPUT_INSTANCE);
-        return 1;
+        return false;
     }
     if (!BACnetStack_AddObject(g_deviceInstance, OBJECT_TYPE_MULTI_STATE_OUTPUT, MULTI_STATE_OUTPUT_INSTANCE)) {
         printf("Error: Failed to add Multi-State Output %u (Indigo).\n", MULTI_STATE_OUTPUT_INSTANCE);
-        return 1;
+        return false;
     }
 
-    // --- Add the life-safety objects (the B-LSC additions) -------------------
+    // The life-safety objects: the detector (Amber) and its zone (Azure).
     if (!BACnetStack_AddObject(g_deviceInstance, OBJECT_TYPE_LIFE_SAFETY_POINT, LIFE_SAFETY_POINT_INSTANCE)) {
         printf("Error: Failed to add Life Safety Point %u (Amber).\n", LIFE_SAFETY_POINT_INSTANCE);
-        return 1;
+        return false;
     }
     if (!BACnetStack_AddObject(g_deviceInstance, OBJECT_TYPE_LIFE_SAFETY_ZONE, LIFE_SAFETY_ZONE_INSTANCE)) {
         printf("Error: Failed to add Life Safety Zone %u (Azure).\n", LIFE_SAFETY_ZONE_INSTANCE);
-        return 1;
+        return false;
     }
+    return true;
+}
 
-    // --- Add the Network Port object ----------------------------------------
+// --- Add the Network Port object --------------------------------------------
+static bool AddNetworkPort() {
+    // https://bacnetstack.com/documentation/data-links/bacnet-ip/network-port/
     // Every BACnet device (Protocol_Revision 17+) must have at least one Network
     // Port object describing the port it talks on. This one is the BACnet/IP
     // application port; it is the lowest layer, so its reference port is "none".
@@ -1912,10 +1837,13 @@ int main(int argc, char** argv) {
             NETWORK_NUMBER_QUALITY_UNKNOWN,
             NETWORK_PORT_REFERENCE_PORT_NONE)) {
         printf("Error: Failed to add Network Port 1 (Vermilion).\n");
-        return 1;
+        return false;
     }
+    return true;
+}
 
-    // --- Enable the OPTIONAL properties we choose to expose ------------------
+// --- Enable the OPTIONAL properties we choose to expose ----------------------
+static bool EnableOptionalProperties() {
     // The stack automatically enables an object's REQUIRED properties when the
     // object is added (AddObject / AddNetworkPortObject) - so Units, Polarity,
     // Number_Of_States, Out_Of_Service, and the Network Port's BACnet/IP
@@ -1929,26 +1857,24 @@ int main(int argc, char** argv) {
     // IsPropertyEnabled BEFORE it ever reaches the callbacks, and for an optional
     // property that check falls back to "is it required?" - which is false. So a
     // Description branch in the callback without this enable is DEAD CODE, and
-    // the client reads back Error: unknown-property. (This example shipped
-    // exactly that bug; it was caught by a reviewer tracing the stack source, not
-    // by running it - a plausible-looking callback branch that never executes.)
+    // the client reads back Error: unknown-property.
     if (!BACnetStack_SetPropertyEnabled(g_deviceInstance, OBJECT_TYPE_DEVICE,
                                         g_deviceInstance, PROPERTY_IDENTIFIER_DESCRIPTION, true)) {
         printf("Error: Failed to enable Description on the Device object.\n");
-        return 1;
+        return false;
     }
 
     if (!BACnetStack_SetPropertyEnabled(g_deviceInstance, OBJECT_TYPE_MULTI_STATE_INPUT,
                                         MULTI_STATE_INPUT_INSTANCE, PROPERTY_IDENTIFIER_STATE_TEXT, true)) {
         printf("Error: Failed to enable State_Text on Multi-State Input 1 (Hot Pink).\n");
-        return 1;
+        return false;
     }
     // Analog Input 1 (Bronze) supports COV reporting (DS-COV-B), so its COV_Increment
     // is required (cl. 12.2 footnote 2); GetPropertyReal serves the value.
     if (!BACnetStack_SetPropertyEnabled(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT,
                                         ANALOG_INPUT_INSTANCE, PROPERTY_IDENTIFIER_COV_INCREMENT, true)) {
         printf("Error: Failed to enable COV_Increment on Analog Input 1 (Bronze).\n");
-        return 1;
+        return false;
     }
     // Analog Input 1's Out_Of_Service is writable (cl. 12.2). Present_Value then
     // becomes writable while Out_Of_Service is TRUE (stack-enforced), which lets a
@@ -1956,35 +1882,31 @@ int main(int argc, char** argv) {
     if (!BACnetStack_SetPropertyWritable(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT,
                                          ANALOG_INPUT_INSTANCE, PROPERTY_IDENTIFIER_OUT_OF_SERVICE, true)) {
         printf("Error: Failed to make Out_Of_Service of Analog Input 1 (Bronze) writable.\n");
-        return 1;
+        return false;
     }
+    return true;
+}
 
-    // --- Make the output objects commandable --------------------------------
+// --- Make the output objects commandable ------------------------------------
+static bool MakeOutputsCommandable() {
     // A commandable object's Present_Value is resolved from a 16-slot
     // Priority_Array plus a Relinquish_Default: a WriteProperty sets a slot,
     // writing NULL relinquishes it, and the highest-priority non-null slot (or
     // Relinquish_Default) wins.
     //
     // WORTH KNOWING BEFORE YOU COPY THIS: for ANALOG/BINARY/MULTI-STATE OUTPUT
-    // the three calls below are effectively NO-OPS. They reproduce the
-    // stack's own defaults. Verified in the stack source:
-    //   - Present_Value on an Analog Output already defaults to required AND
-    //     writable (BACnetDBPropertyProfile.cpp: presentValue -> SetProperty(
-    //     true, true, Real)), and Priority_Array / Relinquish_Default default to
-    //     required - so AddObject already enabled all three; and
-    //   - IsPropertyCommandable() (BACnetBusinessLogic.cpp) returns true for
-    //     analogOutput / binaryOutput / multiStateOutput Present_Value
-    //     UNCONDITIONALLY - it consults no enable at all.
-    // Delete this loop and these objects still accept WriteProperty. Nothing
-    // here "flips the object into commandable mode"; the stack already did.
+    // the three calls below only repeat the stack's own defaults. An output's
+    // Present_Value is already writable and commandable, and its Priority_Array
+    // and Relinquish_Default are required, so AddObject already enabled them.
+    // Delete this loop and these objects still accept WriteProperty.
     //
     // So why keep it? Because it states the commandable contract in one visible
     // place, and because it becomes LOAD-BEARING the moment you copy this pattern
     // to an optionally-commandable type - Analog Value, Binary Value, Multi-State
-    // Value. There Priority_Array / Relinquish_Default default to OPTIONAL (not
-    // enabled), and IsPropertyCommandable() explicitly requires BOTH to be
-    // enabled before it will treat the object as commandable. Omit these calls on
-    // an Analog Value and it silently is not commandable.
+    // Value. There Priority_Array and Relinquish_Default are OPTIONAL (not
+    // enabled), and the stack treats the object as commandable only when BOTH are
+    // enabled. Omit these calls on an Analog Value and it silently is not
+    // commandable.
     //
     // Carry the INSTANCE alongside the type rather than assuming instance 1. On
     // these output types the distinction is benign (see above) - but it is fatal
@@ -2005,11 +1927,15 @@ int main(int argc, char** argv) {
                                              PROPERTY_IDENTIFIER_PRESENT_VALUE, true)) {
             printf("Error: Failed to make object type %u instance %u commandable.\n",
                    outputs[i].type, outputs[i].instance);
-            return 1;
+            return false;
         }
     }
+    return true;
+}
 
-    // --- Configure intrinsic life-safety ALARMING (AE-LS-B / AE-ACK-B / AE-INFO-B)
+// --- Configure intrinsic life-safety ALARMING (AE-LS-B / AE-ACK-B / AE-INFO-B)
+static bool ConfigureLifeSafetyAlarming() {
+    // https://bacnetstack.com/documentation/using-the-stack/cov-alarms-trends/
     // 1) Mode is required-writable (Table 12-18 / 12-19 "W"). Present_Value stays
     //    read-only: the detector moves it, not a client.
     if (!BACnetStack_SetPropertyWritable(g_deviceInstance, OBJECT_TYPE_LIFE_SAFETY_POINT,
@@ -2017,7 +1943,7 @@ int main(int argc, char** argv) {
         !BACnetStack_SetPropertyWritable(g_deviceInstance, OBJECT_TYPE_LIFE_SAFETY_ZONE,
                                          LIFE_SAFETY_ZONE_INSTANCE, PROPERTY_IDENTIFIER_MODE, true)) {
         printf("Error: Failed to make Amber/Azure Mode writable.\n");
-        return 1;
+        return false;
     }
 
     // 2) Create Notification Class 1 "Crimson" - it holds the recipient list and
@@ -2028,7 +1954,7 @@ int main(int argc, char** argv) {
             NC_PRIORITY_TO_OFFNORMAL, NC_PRIORITY_TO_FAULT, NC_PRIORITY_TO_NORMAL,
             true /*toOffNormalAckRequired*/, false /*toFaultAck*/, true /*toNormalAck*/)) {
         printf("Error: Failed to add Notification Class 1 (Crimson).\n");
-        return 1;
+        return false;
     }
 
     // 3) Add a recipient to Crimson - WHERE the alarm notifications go: the operator
@@ -2047,7 +1973,7 @@ int main(int argc, char** argv) {
             false,              // NOT the address choice
             0, NULL, 0)) {
         printf("Error: could not seed the Notification Class recipient (Crimson).\n");
-        return 1;
+        return false;
     }
     //    ... and make Crimson's Recipient_List WRITABLE. The stack decodes and stores
     //    a written BACnetDestination list itself (it is a stack-held property, so no
@@ -2057,7 +1983,7 @@ int main(int argc, char** argv) {
     if (!BACnetStack_SetPropertyWritable(g_deviceInstance, OBJECT_TYPE_NOTIFICATION_CLASS,
                                          NOTIFICATION_CLASS_INSTANCE, PROPERTY_IDENTIFIER_RECIPIENT_LIST, true)) {
         printf("Error: could not make Notification Class 1 (Crimson) Recipient_List writable.\n");
-        return 1;
+        return false;
     }
 
     // 4) Turn on intrinsic event reporting for Amber and Azure, routed through Crimson.
@@ -2071,17 +1997,15 @@ int main(int argc, char** argv) {
             NOTIFICATION_CLASS_INSTANCE, NOTIFY_TYPE_ALARM,
             true, true, true, true, true)) {
         printf("Error: could not enable alarms on Amber/Azure.\n");
-        return 1;
+        return false;
     }
 
-    // 5) Arm the ChangeOfLifeSafety algorithm (F-ALARM-LS): alarm(2) drives the
-    //    object to LIFE_SAFETY_ALARM event state, so it goes in
-    //    lifeSafetyAlarmValues; alarmValues (the OFFNORMAL list) is empty. See
-    //    the doc comment on BACnetStack_SetIntrinsicChangeOfLifeSafetyAlgorithm:
-    //    "Values in alarmValues drive the object to OFFNORMAL and values in
-    //    lifeSafetyAlarmValues drive it to LIFE_SAFETY_ALARM". (Up to example
-    //    1.0.2 alarm(2) was passed as an alarmValue, so the object went to
-    //    OFFNORMAL, not LIFE_SAFETY_ALARM as this comment said.)
+    // 5) Arm the ChangeOfLifeSafety algorithm: alarm(2) drives the object to the
+    //    LIFE_SAFETY_ALARM event state, so it goes in lifeSafetyAlarmValues;
+    //    alarmValues (the OFFNORMAL list) is empty. See the doc comment on
+    //    BACnetStack_SetIntrinsicChangeOfLifeSafetyAlgorithm: "Values in
+    //    alarmValues drive the object to OFFNORMAL and values in
+    //    lifeSafetyAlarmValues drive it to LIFE_SAFETY_ALARM".
     if (!BACnetStack_SetIntrinsicChangeOfLifeSafetyAlgorithm(
             g_deviceInstance, OBJECT_TYPE_LIFE_SAFETY_POINT, LIFE_SAFETY_POINT_INSTANCE,
             NULL, 0, LIFE_SAFETY_ALARM_VALUES, 1,
@@ -2093,7 +2017,7 @@ int main(int argc, char** argv) {
             LIFE_SAFETY_MODE_ON, 0,
             LIFE_SAFETY_TIME_DELAY, false, 0, true)) {
         printf("Error: could not arm the ChangeOfLifeSafety algorithm on Amber/Azure.\n");
-        return 1;
+        return false;
     }
 
     // 6) Arm the fault algorithm: fault(3) drives the object to FAULT event state.
@@ -2104,40 +2028,245 @@ int main(int argc, char** argv) {
             g_deviceInstance, OBJECT_TYPE_LIFE_SAFETY_ZONE, LIFE_SAFETY_ZONE_INSTANCE,
             LIFE_SAFETY_FAULT_VALUES, 1, true)) {
         printf("Error: could not arm the fault algorithm on Amber/Azure.\n");
-        return 1;
+        return false;
     }
+    return true;
+}
 
-    // --- DS-COV-B: Bronze (Analog Input 1) and Amber (Life Safety Point 1) -----
-    // Present_Value are COV-subscribable. SetCOVSettings bounds the subscription
-    // table; SetMaxActiveCOVSubscriptions is the same bound expressed the older
-    // way - both are set for clarity, they agree.
+// --- DS-COV-B: Bronze (Analog Input 1) and Amber (Life Safety Point 1) -------
+static bool ConfigureCov() {
+    // Present_Value of both is COV-subscribable. SetCOVSettings bounds the
+    // subscription table; SetMaxActiveCOVSubscriptions is the same bound
+    // expressed the older way - both are set for clarity, they agree.
     if (!BACnetStack_SetCOVSettings(g_deviceInstance, COV_MAX_ACTIVE_SUBSCRIPTIONS,
                                     COV_MAX_SUPPORTED_LIFETIME_SECONDS) ||
         !BACnetStack_SetMaxActiveCOVSubscriptions(g_deviceInstance, COV_MAX_ACTIVE_SUBSCRIPTIONS)) {
         printf("Error: could not configure COV settings.\n");
-        return 1;
+        return false;
     }
     if (!BACnetStack_SetPropertySubscribable(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT,
                                              ANALOG_INPUT_INSTANCE, PROPERTY_IDENTIFIER_PRESENT_VALUE, true) ||
         !BACnetStack_SetPropertySubscribable(g_deviceInstance, OBJECT_TYPE_LIFE_SAFETY_POINT,
                                              LIFE_SAFETY_POINT_INSTANCE, PROPERTY_IDENTIFIER_PRESENT_VALUE, true)) {
         printf("Error: could not make Bronze/Amber Present_Value COV-subscribable.\n");
-        return 1;
+        return false;
     }
+    return true;
+}
 
+// --- Announce the device, and discover the others ---------------------------
+static void AnnounceAndDiscover() {
     // Who-Is is answered automatically. The spec also requires a device to
     // announce itself on start-up, so broadcast an unsolicited I-Am now (to the
     // local subnet broadcast - the Network Port's own network).
     CASExampleHelper::SendIAm(g_deviceInstance);
 
-    // A B-AAC must also be able to DISCOVER other devices (DM-DDB-A), so broadcast
-    // a Who-Is on start-up - every device on the subnet answers with its I-Am.
+    // A B-LSC must also be able to DISCOVER other devices (DM-DDB-A), so
+    // broadcast a Who-Is on start-up - every device on the subnet answers with
+    // its I-Am.
+    // https://bacnetstack.com/documentation/using-the-stack/acting-as-a-client/
+    // A failure is not fatal: the device still answers, it just discovers
+    // nothing until something else sends a Who-Is.
     uint8_t broadcastConn[6];
     LocalBroadcastConnString(broadcastConn);
-    BACnetStack_SendWhoIs(broadcastConn, sizeof(broadcastConn), NETWORK_PORT_INSTANCE,
-                          true /*broadcast*/, 0, NULL, 0);
+    if (!BACnetStack_SendWhoIs(broadcastConn, sizeof(broadcastConn), NETWORK_PORT_INSTANCE,
+                               true /*broadcast*/, 0, NULL, 0)) {
+        printf("Warning: could not send the start-up Who-Is.\n");
+    }
+}
 
-    // SIMULATION only: the Wire Tests' detector back door (off unless
+// --- The main loop's work ---------------------------------------------------
+
+// Tell Bronze's COV subscribers (DS-COV-B) that a property changed.
+static void UpdateAnalogInput(uint32_t propertyIdentifier) {
+    if (!BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT, ANALOG_INPUT_INSTANCE,
+                                 propertyIdentifier)) {
+        printf("Warning: could not update Analog Input 1 (Bronze) property %u.\n", propertyIdentifier);
+    }
+}
+
+// --- Deferred restart (DM-RD-B) ---------------------------------------------
+// ReinitializeDevice only ARMED the restart; the SimpleACK has now had a full
+// second of ticks to reach the wire, so it is safe to act.
+//
+// A real device calls its platform reset here (reboot / watchdog / a longjmp back
+// to power-on init) and never returns from this block. This example has no
+// hardware to reset, so it demonstrates the equivalent in-process work honestly
+// rather than pretending:
+//
+//   COLDSTART - the full power-on path: every object returns to its start-up
+//               value, all commanded priorities are relinquished, and the device
+//               re-announces itself with an I-Am (which is what a client watches
+//               for to know the restart finished).
+//   WARMSTART - re-initialize communications but keep the process state a
+//               reboot would have preserved; the outputs a controls engineer
+//               commanded stay commanded. Still re-announces.
+//
+// A real device would also record Last_Restart_Reason and Time_Of_Device_Restart
+// at this point.
+static void RestartIfDue() {
+    CASExampleHelper::RestartKind restartKind;
+    if (!CASExampleHelper::RestartDue(&restartKind)) {
+        return;
+    }
+    if (restartKind == CASExampleHelper::RestartKind::Cold) {
+        printf("Restart: COLDSTART - restoring power-on state.\n");
+        g_analogInput1Value = 21.5f;
+        g_analogInput1OutOfService = false;
+        const Commandable analogOutputAtPowerOn = { { false }, { 0 }, 20.0 };
+        const Commandable binaryOutputAtPowerOn = { { false }, { 0 }, 0.0 };
+        const Commandable multiStateOutputAtPowerOn = { { false }, { 0 }, 1.0 };
+        g_analogOutput = analogOutputAtPowerOn;
+        g_binaryOutput = binaryOutputAtPowerOn;
+        g_multiStateOutput = multiStateOutputAtPowerOn;
+        // Amber and Azure return to quiet, unsilenced, and Mode "on" - the same
+        // power-on-state convention as the outputs above. A cold start clears
+        // every latch; the detector itself still reads whatever it reads, so the
+        // objects take that reading again.
+        g_lifeSafetyPoint = LIFE_SAFETY_POWER_ON_STATE;
+        g_lifeSafetyZone = LIFE_SAFETY_POWER_ON_STATE;
+        ApplyDetectorReading(g_detectorReading);
+        CASExampleHelper::SetClockOffsetSeconds(0); // back on the host clock, as at start-up
+    } else {
+        printf("Restart: WARMSTART - re-initializing, keeping commanded values.\n");
+    }
+    // Both kinds re-announce: a restarted device must issue an I-Am so clients
+    // that had it bound learn it is back (and re-bind if its address changed).
+    CASExampleHelper::SendIAm(g_deviceInstance);
+    printf("Restart: complete. Device %u is back.\n", g_deviceInstance);
+}
+
+// Analog Input 1 changed by a WriteProperty (Out_Of_Service or Present_Value):
+// tell its COV subscribers now, one Tick after the write was answered, so a
+// client gets the SimpleACK of its write before the notification it caused.
+static void FeedAnalogInputSubscribersAfterWrite() {
+    if (g_analogInput1ChangePending) {
+        g_analogInput1ChangePending = false;
+        UpdateAnalogInput(PROPERTY_IDENTIFIER_PRESENT_VALUE);
+        UpdateAnalogInput(PROPERTY_IDENTIFIER_STATUS_FLAGS);
+    }
+}
+
+// The up/down keys move Bronze's reading and feed its COV subscribers (DS-COV-B).
+static void NudgeAnalogInput(float delta) {
+    g_analogInput1Value += delta;
+    UpdateAnalogInput(PROPERTY_IDENTIFIER_PRESENT_VALUE);
+    printf("Analog Input 1 (Bronze) = %.1f C\n", g_analogInput1Value);
+}
+
+// Handle one key press, if there is one. Returns false when the user quits.
+static bool HandleKey() {
+    switch (CASExampleHelper::PollKey()) {
+        case CASExampleHelper::KeyCommand::Help:
+            CASExampleHelper::PrintHelp(APP_NAME, APP_VERSION);
+            break;
+        case CASExampleHelper::KeyCommand::Quit:
+            return false;
+        case CASExampleHelper::KeyCommand::ArrowUp:
+            NudgeAnalogInput(1.1f);
+            break;
+        case CASExampleHelper::KeyCommand::ArrowDown:
+            NudgeAnalogInput(-1.1f);
+            break;
+        case CASExampleHelper::KeyCommand::DemoAdvance:
+            // The 's' key: this example has no demo step for it, so it does nothing.
+            break;
+        case CASExampleHelper::KeyCommand::None:
+        default:
+            break;
+    }
+    return true;
+}
+
+// -----------------------------------------------------------------------------
+// 11. main(): load the stack, create the device and its objects, then run it
+// -----------------------------------------------------------------------------
+int main(int argc, char** argv) {
+    // Show printf output immediately, even when stdout is piped to a file.
+    setvbuf(stdout, NULL, _IONBF, 0);
+
+    // --- Load the CAS BACnet Stack -------------------------------------------
+    // Required in every link mode (source/static/DLL) before any other
+    // BACnetStack_* call - see CASBACnetStackAdapter.h. In DLL mode this is the
+    // step that actually resolves the symbols; skipping it there is a null-pointer
+    // call, not a silent no-op, so it comes before even --version (which calls
+    // BACnetStack_GetAPIMajorVersion() to print the linked stack's version).
+    if (!LoadBACnetFunctions()) {
+        fprintf(stderr, "Error: failed to load the CAS BACnet Stack: %s\n",
+                CASBACnetStackAdapter_LastError());
+        return 1;
+    }
+
+    // Firmware_Revision is the stack's version (Application_Software_Version is
+    // APP_VERSION). Set it after LoadBACnetFunctions(), which loads these getters.
+    {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%u.%u.%u.%u",
+                 BACnetStack_GetAPIMajorVersion(), BACnetStack_GetAPIMinorVersion(),
+                 BACnetStack_GetAPIPatchVersion(), BACnetStack_GetAPIBuildVersion());
+        g_firmwareRevision = buf;
+    }
+
+    // --- Command line + version --------------------------------------------
+    // --help / --version print and exit, so handle them before we bind a socket
+    // or touch the stack.
+    // The help lists exactly the options this example reads: --dcc-password (a
+    // B-LSC executes DeviceCommunicationControl and ReinitializeDevice),
+    // --deviceName and --xml (below).
+    if (CASExampleHelper::HandleHelpAndVersionArgs(argc, argv, APP_NAME, APP_VERSION,
+                                                   true,    // --dcc-password
+                                                   true)) { // --deviceName
+        return 0;
+    }
+    const uint16_t port = CASExampleHelper::ParsePortArg(argc, argv, 47808);
+    g_deviceInstance = CASExampleHelper::ParseDeviceIdArg(argc, argv, g_deviceInstance);
+    g_deviceName = CASExampleHelper::ParseDeviceNameArg(argc, argv, DEVICE_NAME);
+    g_dccPassword = CASExampleHelper::ParseDccPasswordArg(argc, argv, DEFAULT_DCC_PASSWORD);
+    CASExampleHelper::ParseXmlLogArg(argc, argv); // --xml: dump every RX/TX frame as XML instead of one line (off by default)
+    CASExampleHelper::PrintVersion(APP_NAME, APP_VERSION);
+    if (g_dccPassword[0] != '\0') {
+        // Say THAT a password is set, never what it is.
+        printf("FYI: DeviceCommunicationControl and ReinitializeDevice require a password (--dcc-password).\n");
+    }
+
+    // --- Bind the BACnet/IP socket -----------------------------------------
+    if (!CASExampleHelper::SetupUDP(port)) {
+        return 1;
+    }
+
+    // Capture the BACnet/IP addressing the Network Port object will report.
+    g_bacnetIpUdpPort = port;
+    if (!CASExampleHelper::GetLocalIPv4(g_ipAddress, g_ipSubnetMask)) {
+        printf("FYI: could not read a local IPv4 address; Network Port IP_Address "
+               "will report 0.0.0.0.\n");
+    }
+
+    // --- Register callbacks -------------------------------------------------
+    RegisterCallbacks();
+
+    // --- Create the device and enable its services ---------------------------
+    if (!BACnetStack_AddDevice(g_deviceInstance)) {
+        printf("Error: Failed to add the Device %u.\n", g_deviceInstance);
+        return 1;
+    }
+    if (!EnableServices()) {
+        return 1;
+    }
+
+    // --- Add the objects, then configure them (section 10, in this order) ----
+    if (!AddSensorOutputAndLifeSafetyObjects() ||
+        !AddNetworkPort() ||
+        !EnableOptionalProperties() ||
+        !MakeOutputsCommandable() ||
+        !ConfigureLifeSafetyAlarming() ||
+        !ConfigureCov()) {
+        return 1;
+    }
+
+    // --- Announce the device ------------------------------------------------
+    AnnounceAndDiscover();
+
+    // Simulation only: the Wire Tests' detector control channel (off unless
     // BLSC_SIMULATION_CONTROL_PORT is set - see simulation/SimulationControl.h).
     if (!SimulationControl::Start("BLSC_SIMULATION_CONTROL_PORT", HandleSimulationCommand)) {
         return 1;
@@ -2149,97 +2278,14 @@ int main(int argc, char** argv) {
     // --- Run the stack ------------------------------------------------------
     // BACnetStack_Tick() processes incoming messages and timers. Call it
     // continuously, and poll the keyboard for interactive commands.
+    // https://bacnetstack.com/documentation/using-the-stack/lifecycle/
     bool running = true;
     while (running) {
         BACnetStack_Tick();
-        SimulationControl::Service();   // SIMULATION: the detector's test control channel
-
-        // --- Deferred restart (DM-RD-B) -------------------------------------
-        // ReinitializeDevice only ARMED the restart; the SimpleACK has now had a
-        // full second of ticks to reach the wire, so it is safe to act.
-        //
-        // A real device calls its platform reset here (reboot / watchdog / a
-        // longjmp back to power-on init) and never returns from this block. This
-        // example has no hardware to reset, so it demonstrates the equivalent
-        // in-process work honestly rather than pretending:
-        //
-        //   COLDSTART - the full power-on path: every object returns to its
-        //               start-up value, all commanded priorities are relinquished,
-        //               and the device re-announces itself with an I-Am (which is
-        //               what a client watches for to know the restart finished).
-        //   WARMSTART - re-initialize communications but keep the process state a
-        //               reboot would have preserved; the outputs a controls
-        //               engineer commanded stay commanded. Still re-announces.
-        //
-        // A real device would also record Last_Restart_Reason and
-        // Time_Of_Device_Restart at this point - see docs/deferred-restart-adoption.md.
-        CASExampleHelper::RestartKind restartKind;
-        if (CASExampleHelper::RestartDue(&restartKind)) {
-            if (restartKind == CASExampleHelper::RestartKind::Cold) {
-                printf("Restart: COLDSTART - restoring power-on state.\n");
-                g_analogInput1Value = 21.5f;
-                g_analogInput1OutOfService = false;
-                const Commandable analogOutputAtPowerOn = { { false }, { 0 }, 20.0 };
-                const Commandable binaryOutputAtPowerOn = { { false }, { 0 }, 0.0 };
-                const Commandable multiStateOutputAtPowerOn = { { false }, { 0 }, 1.0 };
-                g_analogOutput = analogOutputAtPowerOn;
-                g_binaryOutput = binaryOutputAtPowerOn;
-                g_multiStateOutput = multiStateOutputAtPowerOn;
-                // Amber and Azure return to quiet, unsilenced, and Mode "on" -
-                // the same power-on-state convention as the outputs above.
-                // A cold start clears every latch; the detector itself still
-                // reads whatever it reads, so the objects take that reading again.
-                g_lifeSafetyPoint = LIFE_SAFETY_POWER_ON_STATE;
-                g_lifeSafetyZone = LIFE_SAFETY_POWER_ON_STATE;
-                ApplyDetectorReading(g_detectorReading);
-            } else {
-                printf("Restart: WARMSTART - re-initializing, keeping commanded values.\n");
-            }
-            // Both kinds re-announce: a restarted device must issue an I-Am so
-            // clients that had it bound learn it is back (and re-bind if its
-            // address changed).
-            CASExampleHelper::SendIAm(g_deviceInstance);
-            printf("Restart: complete. Device %u is back.\n", g_deviceInstance);
-        }
-
-        if (g_analogInput1ChangePending) {
-            // Present_Value and Status_Flags (OUT_OF_SERVICE) of Analog Input 1 changed by a
-            // client write: let COV subscribers see it (DS-COV-B).
-            g_analogInput1ChangePending = false;
-            BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT, ANALOG_INPUT_INSTANCE,
-                                    PROPERTY_IDENTIFIER_PRESENT_VALUE);
-            BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT, ANALOG_INPUT_INSTANCE,
-                                    PROPERTY_IDENTIFIER_STATUS_FLAGS);
-        }
-
-        switch (CASExampleHelper::PollKey()) {
-            case CASExampleHelper::KeyCommand::Help:
-                CASExampleHelper::PrintHelp(APP_NAME, APP_VERSION);
-                break;
-            case CASExampleHelper::KeyCommand::Quit:
-                running = false;
-                break;
-            case CASExampleHelper::KeyCommand::ArrowUp:
-                g_analogInput1Value += 1.1f;
-                // Feed Bronze's COV subscribers (DS-COV-B) - see the file header.
-                BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT,
-                                        ANALOG_INPUT_INSTANCE, PROPERTY_IDENTIFIER_PRESENT_VALUE);
-                printf("Analog Input 1 (Bronze) = %.1f C\n", g_analogInput1Value);
-                break;
-            case CASExampleHelper::KeyCommand::ArrowDown:
-                g_analogInput1Value -= 1.1f;
-                BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_ANALOG_INPUT,
-                                        ANALOG_INPUT_INSTANCE, PROPERTY_IDENTIFIER_PRESENT_VALUE);
-                printf("Analog Input 1 (Bronze) = %.1f C\n", g_analogInput1Value);
-                break;
-            case CASExampleHelper::KeyCommand::DemoAdvance:
-                // Claimed by B-AAC's Schedule demo (docs/menu-keys.md) - B-LSC has
-                // no Schedule object, so this key does nothing here.
-                break;
-            case CASExampleHelper::KeyCommand::None:
-            default:
-                break;
-        }
+        SimulationControl::Service();   // simulation: the detector's test control channel
+        RestartIfDue();
+        FeedAnalogInputSubscribersAfterWrite();
+        running = HandleKey();
 
 #if defined(_WIN32)
         Sleep(1); // 1 ms - be a good citizen, don't spin the CPU

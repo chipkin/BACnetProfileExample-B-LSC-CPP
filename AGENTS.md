@@ -11,12 +11,11 @@ profile, and it is **Profile-functional** (the series bar): a SIMULATED smoke
 detector drives Life Safety Point 1 (Amber) and its zone (Azure) to a latched
 life-safety alarm, the alarms go confirmed to an operator workstation named by
 device instance (389107), and the workstation silences, acknowledges and resets
-them with LifeSafetyOperation / AcknowledgeAlarm - proved by Wire Tests against a
-Python Peer, with the Failure Modes (reset refused while smoke is present, a
+them with LifeSafetyOperation / AcknowledgeAlarm - proved by Wire Tests acting as
+a Python client, with each way it fails (reset refused while smoke is present, a
 detector fault, an unacknowledged alarm). It is one of a series - one git repo per
-BACnet profile - seeded from B-AAC minus its Schedule/Calendar objects. What B-LSC
-requires but the customer interface still cannot do (Zone's `Zone_Members`,
-[chipkin/cas-bacnet-stack#2036](https://github.com/chipkin/cas-bacnet-stack/issues/2036))
+BACnet profile (where the code came from is at the end of this file). What B-LSC
+requires but the stack's API still cannot do (Zone's `Zone_Members`, stack #2036)
 is a `[KNOWN GAP]` in [TODO.md](TODO.md) and the Wire Tests - keep both honest and
 current. The top priority is that the code reads like a tutorial a customer can
 learn from and copy-paste. Favour clarity over cleverness.
@@ -25,8 +24,10 @@ learn from and copy-paste. Favour clarity over cleverness.
 
 This repository is self-contained:
 
-- `main.cpp` - the example device. Section 1b is the smoke-detector SIMULATION.
-- `simulation/` - the Wire Tests' loopback-only test control channel (SIMULATION,
+- `main.cpp` - the example device. Sections are numbered 1..11 by what they do;
+  section 3 is the smoke-detector simulation, and main() (section 11) calls the
+  setup steps of section 10 in order.
+- `simulation/` - the Wire Tests' loopback-only test control channel (simulation,
   off unless `BLSC_SIMULATION_CONTROL_PORT` is set). Never a CLI option.
 - `common/` - the shared helper (vendored).
 - `README.md` - what this example is. Keep it short and about THIS example
@@ -74,8 +75,8 @@ and must be able to build it with the two commands above.
 ## Run
 
 ```bash
-./build/BACnetExampleBLSC [--port 47808] [--deviceID 389007] [--deviceName "Chipkin Example B-LSC"]   # Linux/macOS
-.\build\Release\BACnetExampleBLSC.exe [--port 47808] [--deviceID 389007] [--deviceName "Chipkin Example B-LSC"]   # Windows
+./build/BACnetExampleBLSC [--port 47808] [--deviceID 389007] [--deviceName "Chipkin Example B-LSC"] [--dcc-password <string>] [--xml]   # Linux/macOS
+.\build\Release\BACnetExampleBLSC.exe [--port 47808] [--deviceID 389007] [--deviceName "Chipkin Example B-LSC"] [--dcc-password <string>] [--xml]   # Windows
 ```
 
 Interactive keys while running: `h` help, `q` quit, up/down nudge Analog Input 1
@@ -106,9 +107,10 @@ Interactive keys while running: `h` help, `q` quit, up/down nudge Analog Input 1
   so the stack re-evaluates and fires the notification - the doc comment on that
   function is not decorative: "a host that never calls it will never generate an
   event notification."
-- LifeSafetyOperation: needs `STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION` (the
-  stack's documented public toggle, defined in `CMakeLists.txt` for SOURCE builds;
-  a STATIC/DLL library must be built with it), plus
+- LifeSafetyOperation: needs `STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION` (on in
+  the stack's default full build and the `STACK_OPTION_PROFILE_B_LSC` preset at
+  6.3.0, and also defined in `CMakeLists.txt` for SOURCE builds; a STATIC/DLL
+  library must be built with it), plus
   `BACnetStack_RegisterCallbackLifeSafetyOperation` and the service enabled. The
   stack checks the named object exists; the callback decides whether the operation
   fits the object's current state (`OperationFits()`), refusing with
@@ -126,10 +128,22 @@ Interactive keys while running: `h` help, `q` quit, up/down nudge Analog Input 1
   resolve `Present_Value`. Writes land via the `SetProperty*` callbacks (value)
   and `SetPropertyNull` (relinquish).
 - DeviceCommunicationControl (DM-DCC-B): the stack runs the enable/disable state
-  machine; the `DeviceCommunicationControl` callback just validates `DCC_PASSWORD`
-  and logs. The deprecated plain `disable` (1) is rejected by the stack at
+  machine; the `DeviceCommunicationControl` callback just checks the
+  `--dcc-password` password (`CASExampleHelper::PasswordMatches`, as
+  `ReinitializeDevice` does; `tests/dcc_test.py` covers both) and logs. The
+  deprecated plain `disable` (1) is rejected by the stack at
   Protocol_Revision >= 20 - only `enable` (0) and `disable-initiation` (2) apply.
-- ReinitializeDevice (F-REINIT, canonical here): never restart inside the
+- Device clock (DM-TS-B / DM-UTC-B): the series' clock offset (B-AAC-CPP) -
+  common/'s `SetClockOffsetSeconds` / `GetDeviceTime`, `GetDeviceLocalTm`, `SetSystemTime`,
+  `GetPropertyDate`/`GetPropertyTime`: Local_Date / Local_Time read the host
+  clock plus the offset the last time synchronization set; COLDSTART clears it.
+- Services beyond B-LSC: DS-RPM-B, DS-WPM-B, DM-TS-B, DM-UTC-B and DM-RD-B are
+  enabled but not in the B-LSC profile. Keep them marked "beyond the profile" in
+  README, PICS and `EnableServices()`. At 6.3.0 the `STACK_OPTION_PROFILE_B_LSC`
+  preset compiles in only what B-LSC requires, so a preset build also needs
+  `STACK_OPTION_DM_RD_REINITIALIZE_DEVICE` and `STACK_OPTION_TIME_SYNCHRONIZATION`
+  (README "Build"); RPM/WPM are in every build.
+- ReinitializeDevice: never restart inside the
   callback - record a deadline (`CASExampleHelper::RequestRestart`), return true
   so the `SimpleACK` ships on the next `BACnetStack_Tick()`, and perform the
   actual restart from the main loop once `RestartDue()` says the deadline passed.
@@ -154,17 +168,15 @@ There are no unit tests; verification is behavioural:
    it (and its `Priority_Array`), then write NULL to relinquish and confirm it
    falls back to `Relinquish_Default`. Confirm a write to a read-only input is
    rejected.
-5. **Life-safety alarming** - WriteProperty Life Safety Point 1 "Amber"
-   `Present_Value` to `2` (alarm); confirm `Event_State` goes to
-   `life-safety-alarm` and a `CHANGE_OF_LIFE_SAFETY` EventNotification is sent;
-   write `0` and confirm it returns to normal. Repeat with `3` (fault) and the
-   fault algorithm. (All four checked at `64b2cfac5`.) AcknowledgeAlarm and
-   GetEventInformation should both respond; not yet checked at this pin.
-6. **LifeSafetyOperation**: not enabled on the linked stack build (see
-   [TODO.md #2](TODO.md)); a request is expected to answer
-   `unrecognized-service` rather than being executed.
+5. **Life-safety alarming** - with the test control channel on, send
+   `detector smoke`; confirm `Event_State` goes to `life-safety-alarm` and a
+   `CHANGE_OF_LIFE_SAFETY` EventNotification reaches Device 389107; SILENCE,
+   AcknowledgeAlarm, `detector quiet`, RESET, and confirm the return to normal.
+   `tests/life_safety_test.py` and `tests/fault_test.py` automate this.
+6. **LifeSafetyOperation**: a RESET while the detector still sees smoke is
+   refused with `OBJECT` / `INVALID_OPERATION_IN_THIS_STATE`.
 7. **DS-COV-B**: SubscribeCOV to Bronze's or Amber's `Present_Value`; change it
-   (up/down key, or a WriteProperty) and confirm a COV notification arrives.
+   (up/down key, or `detector smoke`) and confirm a COV notification arrives.
 8. **Device management**: ReinitializeDevice COLDSTART SimpleACKs, then the
    process actually restarts and re-announces with an I-Am; DCC
    `disable-initiation`/`enable` SimpleACK; TimeSynchronization accepted.
@@ -176,7 +188,24 @@ There are no unit tests; verification is behavioural:
    Life Safety Point/Zone wire-level gap above, which the generator cannot
    see because the callbacks do exist in source).
 
-Verification is manual (no in-repo test suite ships).
+The Wire Tests (`python3 tests/run_wire_tests.py --exe build/BACnetExampleBLSC`)
+automate steps 2-6 and must end with `ALL WIRE TESTS PASSED`. When you change
+behaviour, change its test and **mutation-verify** it (`tests/README.md`).
+
+## Where the code came from
+
+Copy-source bookkeeping, kept here rather than in the customer-facing files
+(`main.cpp`, README, TUTORIAL, PICS): this example was seeded from B-AAC-CPP minus
+its Schedule/Calendar objects, and adds the two life-safety object types, the
+simulated detector, LifeSafetyOperation and AcknowledgeAlarm. The commandable
+outputs (the `Commandable` struct and the Set callbacks) are B-SA-CPP's pattern;
+DeviceCommunicationControl is B-ASC-CPP's; ReinitializeDevice with the deferred
+restart, the time synchronization services and ReadPropertyMultiple /
+WritePropertyMultiple came with the B-AAC-CPP base, which is why they are enabled
+here although B-LSC does not require them. B-LSC-CPP was the series' copy source
+for the deferred restart, and B-ALSC-CPP is this example plus the B-ALSC
+additions. Since the 2026-12 review main() is split into the section 10 setup
+functions (the same split as B-ALSC-CPP).
 
 ## Releasing
 

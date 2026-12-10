@@ -1,7 +1,7 @@
 # B-LSC Wire Tests
 
 Tests that drive the running life safety controller over BACnet/IP from outside it,
-and fail when its Profile Function is removed (135-2024 L.5.2: "A B-LSC device performs
+and fail when what a B-LSC is for is removed (135-2024 L.5.2: "A B-LSC device performs
 life safety alarm detection and control. It supports life safety objects.").
 
 The tests are written against the series' shared harness in
@@ -30,20 +30,20 @@ datagrams in 1000. An Error or Reject is an answer and is never retried.
 ## The setup
 
 ```
-Workstation (127.0.0.1, ephemeral UDP port)  - the Peer: a Python operator workstation,
+Workstation (127.0.0.1, ephemeral UDP port)  - the client: a Python operator workstation,
     |  BACnet/IP, unicast both ways             Device 389107 (announced with an I-Am)
 BACnetExampleBLSC  UDP --port                - Device 389007
     |  loopback test control channel, UDP --port + 1 (BLSC_SIMULATION_CONTROL_PORT)
-the SIMULATED smoke detector (main.cpp section 1b)
+the simulated smoke detector (main.cpp section 3)
 ```
 
-The Peer is `wiretest.Workstation`: a client that is also an event-notification
+The client is `wiretest.Workstation`: a client that is also an event-notification
 recipient, answering each ConfirmedEventNotification with a SimpleACK. It plays the
 head-end of a fire alarm system. Notification Class 1 names it by **device
 instance**, so before each test it sends the panel an I-Am and waits until the
 panel's `Device_Address_Binding` lists Device 389107 (a check of its own).
 
-The **test control channel** is the example's Simulation back door
+The **test control channel** is the example's simulation control channel
 (`simulation/SimulationControl.h`): `detector smoke`, `detector quiet`,
 `detector fault`. It stands in for the physical world - nothing on the BACnet side
 can make the detector see smoke, and `life_safety_test.py` checks that a client
@@ -53,10 +53,11 @@ WriteProperty of `Present_Value` is refused.
 |---|---|
 | `lsc_setup.py` | This controller's numbers, starting it with the control channel, the requests the tests send. |
 | `discovery_test.py` | Every listed property reads (unchanged from 1.1.0). |
-| `life_safety_test.py` | The scenario and two Failure Modes. |
-| `fault_test.py` | The detector-fault Failure Mode. |
+| `life_safety_test.py` | The scenario and two ways it fails. |
+| `fault_test.py` | The detector fault. |
 | `recipient_list_test.py` | Notification Class 1's writable Recipient_List: write, read back, deliver. |
 | `out_of_service_test.py` | Analog Input 1's writable Out_Of_Service: Present_Value write refused, then accepted out of service. |
+| `dcc_test.py` | DeviceCommunicationControl and ReinitializeDevice with `--dcc-password`: a wrong or missing password is refused with PASSWORD_FAILURE, the right one accepted; disable-initiation keeps the controller answering, enable restores it; with no `--dcc-password`, no password is required. |
 
 ## `life_safety_test.py` - smoke, silence, acknowledge, reset
 
@@ -73,7 +74,7 @@ WriteProperty of `Present_Value` is refused.
    `Tracking_Value` / `Present_Value` alarm, `Event_State` `LIFE_SAFETY_ALARM`,
    unsilenced, `Operation_Expected` `SILENCE`.
 3. **GetEventInformation** lists both, to-offnormal unacknowledged.
-4. **Failure Mode**: RESET while the smoke is still there -> `OBJECT` /
+4. **When it fails**: RESET while the smoke is still there -> `OBJECT` /
    `INVALID_OPERATION_IN_THIS_STATE` (cl. 13.13.1.3.1, 13.13.2); still latched.
 5. **SILENCE** -> SimpleACK, `Silenced` all-silenced, `Operation_Expected` `RESET`.
 6. **AcknowledgeAlarm** with the notification's time stamp -> SimpleACK,
@@ -83,7 +84,7 @@ WriteProperty of `Present_Value` is refused.
 8. **RESET** the point -> SimpleACK, `Present_Value` quiet, unsilenced, the return
    to normal arrives (ack required, priority 200); the zone, not named, is still
    latched; **RESET with no object** ("all applicable objects") resets it too.
-9. **Failure Modes**: RESET of a point that is not latched is refused the same
+9. **When it fails**: RESET of a point that is not latched is refused the same
    way; the zone's alarm, never acknowledged, is still listed by
    GetEventInformation (normal, to-offnormal and to-normal unacknowledged).
 
@@ -94,7 +95,7 @@ WriteProperty of `Present_Value` is refused.
 2. The point: `Present_Value` / `Tracking_Value` fault, `Reliability`
    `MULTI_STATE_FAULT` (the stack's `FAULT_LIFE_SAFETY` algorithm), `Status_Flags`
    in-alarm and fault, `Event_State` `FAULT`; GetEventInformation lists it.
-3. **Failure Mode**: `RESET_FAULT` -> `OBJECT` / `INVALID_OPERATION_IN_THIS_STATE`
+3. **When it fails**: `RESET_FAULT` -> `OBJECT` / `INVALID_OPERATION_IN_THIS_STATE`
    (the fault is the detector's, not a latch).
 4. `detector quiet` -> the return to normal (`FAULT` -> normal) arrives;
    `Reliability` `NO_FAULT_DETECTED`, `Event_State` `NORMAL`.
@@ -134,9 +135,8 @@ WriteProperty of `Present_Value` is refused.
    property identifier for each property that exists within the object".
 4. Network Port 1's **`IP_DNS_Server` (406)**, **`FD_BBMD_Address` (418)** and
    **`FD_Subscription_Lifetime` (419)** are each listed and read as a value: the
-   three reads Explorer 4.23.2.0 found failing at stack 6.0.21 (reported against
-   B-SS-CPP as #20, #21, #22; every example in the series serves the same
-   Network Port).
+   three reads Explorer 4.23.2.0 found failing at stack 6.0.21 (every example
+   in the series serves the same Network Port).
 5. **Device `Database_Revision`** reads 11.
 6. **SubscribeCOV** on Analog Input 1 with an 8-hour lifetime (28800 s) gets a
    SimpleACK (the BTL Test Plan requires 8-hour lifetimes for DS-COV-B, 135.1
@@ -157,10 +157,18 @@ to be configurable (Object_Name must be unique across the internetwork).
    at start-up.
 3. **Limits**: an empty or a 256-byte `--deviceName` prints a warning and keeps
    the default; a 255-byte one is served whole.
-4. **`--help`** lists `--port`, `--deviceID`, `--deviceName` and `--xml`, and not
-   `--dcc-password` (the DeviceCommunicationControl / ReinitializeDevice password
-   is `DCC_PASSWORD` in `main.cpp`); with `--xml` the console shows each frame as
-   an XML block.
+4. **`--help`** lists `--port`, `--deviceID`, `--deviceName`, `--dcc-password`
+   and `--xml`; with `--xml` the console shows each frame as an XML block.
+
+## `dcc_test.py` - DeviceCommunicationControl and ReinitializeDevice with a password
+
+Started with `--dcc-password olive`. **When it fails**: DISABLE_INITIATION with a
+wrong password or none, and ReinitializeDevice with a wrong password, are refused
+with SECURITY / PASSWORD_FAILURE; the deprecated DISABLE is refused with SERVICES /
+SERVICE_REQUEST_DENIED. With the right password, DISABLE_INITIATION is accepted and
+the controller still answers ReadProperty and Who-Is; ENABLE is accepted;
+ReinitializeDevice WARMSTART is accepted and the controller restarts. Started
+without `--dcc-password`, a request with no password is accepted.
 
 ## Results
 

@@ -111,7 +111,7 @@
       "accepted": [
         "Event_State"
       ],
-      "note": "F-OUTPUTS (canonical: B-SA). commandable; 16-slot Priority_Array, Relinquish_Default 20.0 C, served by GetPropertyReal. Present_Value, Priority_Array and Current_Command_Priority are resolved by the stack from the priority array"
+      "note": "commandable; 16-slot Priority_Array, Relinquish_Default 20.0 C, served by GetPropertyReal. Present_Value, Priority_Array and Current_Command_Priority are resolved by the stack from the priority array"
     },
     {
       "type": "Binary Output",
@@ -130,7 +130,7 @@
       "accepted": [
         "Event_State"
       ],
-      "note": "F-OUTPUTS. commandable; 16-slot Priority_Array, Relinquish_Default inactive, served by GetPropertyEnumerated"
+      "note": "commandable; 16-slot Priority_Array, Relinquish_Default inactive, served by GetPropertyEnumerated"
     },
     {
       "type": "Multi-state Output",
@@ -149,7 +149,7 @@
       "accepted": [
         "Event_State"
       ],
-      "note": "F-OUTPUTS. commandable; 16-slot Priority_Array, Relinquish_Default state 1 of 3, served by GetPropertyUnsignedInteger"
+      "note": "commandable; 16-slot Priority_Array, Relinquish_Default state 1 of 3, served by GetPropertyUnsignedInteger"
     },
     {
       "type": "Life Safety Point",
@@ -172,7 +172,7 @@
         "Accepted_Modes",
         "Event_State"
       ],
-      "note": "The smoke detector. F-LIFESAFETY / F-ALARM-LS (canonical: B-LSC). Tracking_Value follows the SIMULATED detector (main.cpp section 1b: quiet(0) / alarm(2) / fault(3)); Present_Value LATCHES alarm until a LifeSafetyOperation RESET, which is refused (OBJECT / INVALID_OPERATION_IN_THIS_STATE) while the detector still sees smoke or when nothing is latched; a fault follows the detector and is not latched. Present_Value and Tracking_Value are read-only (Table 12-18). Silenced and Operation_Expected (SILENCE while sounding, RESET once silenced) follow LifeSafetyOperation. Reliability is served by the stack: this example's callback supplies the first stage (cl. 13.2.2.2, hardware - always no-fault-detected here) and the stack's FAULT_LIFE_SAFETY algorithm the second (MULTI_STATE_FAULT while Present_Value is fault). Mode is required-writable and accepted unconditionally (no customer-facing Accepted_Modes setter exists - see the file header); Accepted_Modes is therefore accepted at the stack's generic default. Event_State is NOT actually a stack default here - it is genuinely computed by the CHANGE_OF_LIFE_SAFETY and FAULT_LIFE_SAFETY algorithms this example arms; it is marked accepted only because the stack's generic property profile does not know an algorithm was armed (same convention as B-AAC's Diamond). Present_Value is also DS-COV-B subscribable",
+      "note": "The smoke detector. Tracking_Value follows the simulated detector (main.cpp section 3: quiet(0) / alarm(2) / fault(3)); Present_Value LATCHES alarm until a LifeSafetyOperation RESET, which is refused (OBJECT / INVALID_OPERATION_IN_THIS_STATE) while the detector still sees smoke or when nothing is latched; a fault follows the detector and is not latched. Present_Value and Tracking_Value are read-only (Table 12-18). Silenced and Operation_Expected (SILENCE while sounding, RESET once silenced) follow LifeSafetyOperation. Reliability is served by the stack: this example's callback supplies the first stage (cl. 13.2.2.2, hardware - always no-fault-detected here) and the stack's FAULT_LIFE_SAFETY algorithm the second (MULTI_STATE_FAULT while Present_Value is fault). Mode is required-writable and accepted unconditionally (the stack's API has no Accepted_Modes setter - see the main.cpp file header); Accepted_Modes is therefore accepted at the stack's generic default. Present_Value is also DS-COV-B subscribable",
       "stack": [
         "Reliability"
       ]
@@ -199,7 +199,7 @@
         "Zone_Members",
         "Event_State"
       ],
-      "note": "The smoke detector's zone. F-LIFESAFETY / F-ALARM-LS. Rolls up Life Safety Point 1 (Amber): takes its detector reading, latches alarm the same way, and a LifeSafetyOperation addressed to the zone also operates Amber. Event_State is genuinely computed (the same two algorithms are armed on Azure), marked accepted for the same generator-limitation reason. Reliability as Amber's. Zone_Members (cl. 12.16.26, required, BACnetLIST of BACnetDeviceObjectReference) should list Amber but reads as an empty list at 69b6249f: the stack serves it, but only the test-tool BACnetStackTestTool_SetLifeSafetyZoneMembers can fill it, and the series does not use the test-tool interface. [KNOWN GAP] in tests/life_safety_test.py; see TODO.md and stack #2036 (open)",
+      "note": "The smoke detector's zone. Rolls up Life Safety Point 1 (Amber): takes its detector reading, latches alarm the same way, and a LifeSafetyOperation addressed to the zone also operates Amber. Reliability as Amber's. Zone_Members (cl. 12.16.26, required, BACnetLIST of BACnetDeviceObjectReference) should list Amber but reads as an empty list: the stack serves it, and its API has no call that fills it. [KNOWN GAP] in tests/life_safety_test.py; see TODO.md item 1 (stack #2036)",
       "stack": [
         "Reliability"
       ]
@@ -220,7 +220,7 @@
         "Ack_Required",
         "Recipient_List"
       ],
-      "note": "Priority, Ack_Required and Recipient_List are NOT stack DEFAULTS - they are genuinely populated, by BACnetStack_AddNotificationClassObject (Priority, Ack_Required) and BACnetStack_AddRecipientToNotificationClass (Recipient_List) at start-up. They are marked accepted only because the stack's generic per-type property profile does not know about this object-specific host-configuration API and so cannot credit them as stack-served. Routes Amber's and Azure's CHANGE_OF_LIFE_SAFETY / fault notifications, CONFIRMED, to one recipient named by DEVICE instance: 389107, the operator workstation (the stack resolves its address from its I-Am). Recipient_List is WRITABLE (BACnetStack_SetPropertyWritable): the seeded entry is the default; a read-only list would have to be the single unconfirmed local-broadcast entry of cl. 12.21. A written list lasts until the example restarts"
+      "note": "Priority, Ack_Required and Recipient_List are NOT stack DEFAULTS - they are genuinely populated, by BACnetStack_AddNotificationClassObject (Priority, Ack_Required) and BACnetStack_AddRecipientToNotificationClass (Recipient_List) at start-up. Routes Amber's and Azure's CHANGE_OF_LIFE_SAFETY / fault notifications, CONFIRMED, to one recipient named by DEVICE instance: 389107, the operator workstation (the stack resolves its address from its I-Am). Recipient_List is WRITABLE (BACnetStack_SetPropertyWritable): the seeded entry is the default; a read-only list would have to be the single unconfirmed local-broadcast entry of cl. 12.21. A written list lasts until the example restarts"
     },
     {
       "type": "Network Port",

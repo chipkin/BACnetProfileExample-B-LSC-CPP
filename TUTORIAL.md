@@ -24,21 +24,25 @@ The example is intentionally linear so it's easy to change.
 `GetPropertyCharString`).
 
 **Change the device identity before you ship** - vendor ID, vendor name,
-model name, description, firmware revision, DCC password and device name are
+model name, description, firmware revision and device name are
 all in the `CHANGE ALL OF THIS BEFORE YOU SHIP` block at the top of
 `main.cpp`, with a per-field comment saying what to change it to and why.
 That block is the authoritative checklist; it is in the source rather than
-here so it cannot be skipped by someone who only reads the code. In
+here so it cannot be skipped by someone who only reads the code. The full
+checklist for a new device is on bacnetstack.com:
+[New-device checklist](https://bacnetstack.com/documentation/getting-started/new-device-checklist/). In
 particular, `DEVICE_NAME` carries its own warning: `Object_Name` must be
 unique across the BACnet internetwork. The name there is only the default:
 each unit takes its own with `--deviceName` at start-up, as it takes its
-instance with `--deviceID`. A real product configures it per unit (a serial
+instance with `--deviceID`, and its DeviceCommunicationControl /
+ReinitializeDevice password with `--dcc-password`. A real product configures
+it per unit (a serial
 number, DIP switches, a config file, or this argument); shipping two units
 with the same `Object_Name` is a spec violation clients will not politely
 ignore.
 
-**Wire in a real detector** - the smoke detector is **Simulation** (`main.cpp`
-section 1b). Everything it does goes through one function,
+**Wire in a real detector** - the smoke detector is simulated (`main.cpp`
+section 3). Everything it does goes through one function,
 `ApplyDetectorReading(reading)`: call it with `LIFE_SAFETY_STATE_QUIET`,
 `_ALARM` or `_FAULT` whenever your detector loop reports a change, from the
 main loop (it calls `BACnetStack_UpdateValue`, which must run on the stack's
@@ -60,7 +64,7 @@ clause 12.21 defines, which would lose the confirmed delivery to a named
 workstation.
 
 **Change the latching and reset rules** - they are the "logic internal to the
-device" cl. 12.15 leaves a local matter, all in `main.cpp`: `FollowReading()`
+device" cl. 12.15 leaves a local matter, in `main.cpp` sections 2 and 9: `FollowReading()`
 (what latches), `OperationFits()` (which LifeSafetyOperation is valid in
 which state - return false and the stack answers `OBJECT` /
 `INVALID_OPERATION_IN_THIS_STATE`), `ApplyOperation()` (what it does) and
@@ -83,7 +87,7 @@ and the most interesting one in this example:
 | `Event_State` | **stack, genuinely computed** | because this example arms an intrinsic ChangeOfLifeSafety algorithm plus a fault algorithm on Amber (`SetIntrinsicChangeOfLifeSafetyAlgorithm`/`SetFaultLifeSafetyAlgorithm` + `SetAlarmsAndEventsForObjectEnabled`), the stack drives `Event_State` to `normal` / `life-safety-alarm` / `fault`. On an object with no alarming configured, nothing serves `Event_State` and it reads its datatype default `normal(0)` by coincidence - the opposite situation, and the one every other input/output object in this file is in. |
 | `Present_Value` / `Tracking_Value` | **you** | `GetPropertyEnumerated`, from `LifeSafetyObjectState` (moved by the detector and `LifeSafetyOperation()`; read-only on the wire) |
 | `Mode` | **you** | `GetPropertyEnumerated` / `SetPropertyEnumerated` |
-| `Reliability` | **stack**, from two stages | your callback serves the *first* stage (cl. 13.2.2.2: the hardware's own health - always `no-fault-detected` here); the stack's `FAULT_LIFE_SAFETY` algorithm supplies the *second* (`multi-state-fault` while `Present_Value` is `fault`) and serves the combination (stack #2359). Do not compute the algorithm's answer in the callback - an early version of 1.2.0 did, and a mutation test showed the stack never used it. |
+| `Reliability` | **stack**, from two stages | your callback serves the *first* stage (cl. 13.2.2.2: the hardware's own health - always `no-fault-detected` here); the stack's `FAULT_LIFE_SAFETY` algorithm supplies the *second* (`multi-state-fault` while `Present_Value` is `fault`) and serves the combination. Do not compute the algorithm's answer in the callback: the stack does not use it. |
 | `Silenced` | **you** | `GetPropertyEnumerated`, updated by `LifeSafetyOperation()` |
 | `Operation_Expected` | **you** | `GetPropertyEnumerated` |
 | `Object_Name` | **you** | `GetPropertyCharString` |
@@ -93,17 +97,23 @@ what turns a plain Life Safety Point into an alarm source, and it is
 why `Event_State` moves from "defaulted by coincidence" to "genuinely
 computed" the moment you copy this pattern to a new alarming object.
 
-At stack `6.x` @ `69b6249f` (as from `64b2cfac5`) a client sees what this table describes: every
-row reads over the wire. (Up to stack `abd4cee1` every row except
-`Object_Identifier`/`Object_Type` answered `unknown-object`, because the stack's
-dispatch for these two object types bailed before reaching the callbacks; stack
-#2187 made it fall through to them.)
+The stack passes every Life Safety Point/Zone property to this file's
+callbacks, so a client sees what this table describes: every row reads over
+the wire.
 
 For every other object type in this example (Analog/Binary/Multi-State Input,
 the three commandable Outputs, Notification Class, Network Port), the
 callbacks above work end to end today - see
 [docs/PICS.md](docs/PICS.md#11-objects-and-properties) for the full,
 generated per-object breakdown.
+
+The Network Port is the object people most often get wrong: the stack cannot
+know the host's IP address, so the port reports only the addressing your
+callbacks serve - `IP_Address` and `IP_Subnet_Mask` (Octet String, 4 octets)
+and `BACnet_IP_UDP_Port` - and the stack builds the port's `MAC_Address` from
+`IP_Address` and `BACnet_IP_UDP_Port`. See
+[Network Port](https://bacnetstack.com/documentation/data-links/bacnet-ip/network-port/)
+on bacnetstack.com.
 
 ## Adding an object - read this first
 
@@ -118,42 +128,57 @@ object **type only**, so a new instance gets it for free.
 Here is the part that matters, and it is the opposite of what most people
 assume: falling through a callback does **not** reliably produce an error.
 The stack errors only for a short list of properties it refuses to invent -
-`Present_Value`, `Number_Of_States`, `Relinquish_Default`, `Local_Date`,
-`Local_Time`, and a Network Port's `APDU_Length`. For **everything else** it
-**silently substitutes a default**, while `Property_List` still advertises
-the property as present:
+`Present_Value`, `Number_Of_States`, `Relinquish_Default`, `Local_Date` and
+`Local_Time`. (A Network Port's `APDU_Length` is generated by the stack for
+this device's BACnet/IP port, so it is never asked for.) For **everything
+else** it **silently substitutes a default**, while `Property_List` still
+advertises the property as present:
 
 | Property | If you forget to serve it | Loud? |
 |---|---|:--:|
 | `Present_Value` | Error (`read-access-denied`) | yes |
-| `Object_Name` | reads back as the literal string **`"undefined"`** | **no** |
+| `Object_Name` | reads back as a made-up **`"Object <type>,<instance>"`**, e.g. `"Object 0,2"` | **no** |
 | `Units` | reads back as **`no-units` (95)** | **no** |
 | `Out_Of_Service` | served on type alone - works by accident | n/a |
 
-So a half-added object does not look broken; it looks **healthy**. Add two of
-them and both report `Object_Name "undefined"` - duplicate object names
-inside one device, a spec violation and a hard BTL failure that every scan
-tool will render as a perfectly good object. **"It scanned OK" is exactly the
-failure mode, not evidence against it.**
+**Doesn't the `errorCode` out-parameter fix this?** Only if you use it, and
+only where it is right to. Each `GetProperty*` callback ends with a
+`uint32_t* errorCode` that the stack presets to `success` and reads only when
+you return `false`, so you *can* turn any decline into a chosen BACnet error.
+But ending every callback with `*errorCode = unknown-property` breaks the
+device: the stack's decline-and-fabricate path is what answers required
+properties an application is not expected to serve - the Device's
+`Max_APDU_Length_Accepted`, `APDU_Timeout` and `Number_Of_APDU_Retries` among
+them. Name an error on the catch-all and those start failing instead of
+answering. Set `errorCode` only where *this device* knows the read is wrong;
+`main.cpp` does it in exactly one place, `State_Text` with an out-of-range
+array index.
+
+So a half-added object does not look broken; it looks **healthy**: a
+placeholder name and the wrong units, which every scan tool renders as a
+perfectly good object. (Older stacks made up the name `"undefined"` for every
+such object, so two of them in one device even shared a name, a BTL failure.)
+**"It scanned OK" is exactly the failure mode, not evidence against it.**
 
 When you add an instance:
 
 1. Add its instance constant. Naming: a second object of a type is
    `"<Colour> 2"` - each object *type* owns one colour series-wide.
-2. `BACnetStack_AddObject` it in `main()`, checking the return like every
-   other stack call in this file.
+2. `BACnetStack_AddObject` it in `AddSensorOutputAndLifeSafetyObjects()`,
+   checking the return like every other stack call in this file.
 3. Serve **every** required property in the relevant `Get*`/`Set*` callbacks.
 4. If it should alarm, arm it: `SetAlarmsAndEventsForObjectEnabled` +
    `SetIntrinsicChangeOfLifeSafetyAlgorithm`/`SetFaultLifeSafetyAlgorithm`,
    and wire it to a Notification Class (`AddNotificationClassObject` +
    `AddRecipientToNotificationClass`, or reuse an existing one).
 5. If it is commandable, enable `Priority_Array` and `Relinquish_Default` and
-   make `Present_Value` writable - see the `outputs[]` loop in `main()` and
+   make `Present_Value` writable - see `MakeOutputsCommandable()` and
    its comment on why this is a no-op for the built-in Output types but
    load-bearing for a Value type.
 6. Read back **every** required property of the new object with a BACnet
    client and **diff it against an existing object of the same type**. Any
-   property that comes back `"undefined"`, `no-units`, or `0` where the
+   property that comes back as an `"Object <type>,<instance>"` placeholder
+   name, `no-units`, or `0` where the
    existing object returns something real is a step you missed. Because the
    failure is silent (see the table above), this diff is the only thing that
    catches it.
@@ -166,8 +191,8 @@ rather than against "it looked fine in the explorer":
 1. Regenerate [docs/PICS.md](docs/PICS.md) after editing `docs/objects.json`
    (see [Keeping the PICS honest](#keeping-the-pics-honest) below).
 2. Read **every** property listed for **every** object with a BACnet client,
-   and compare the value against the PICS. `"undefined"`, `no-units` and `0`
-   are the three shapes a missed callback takes. `tests/run_wire_tests.py`
+   and compare the value against the PICS. An `"Object <type>,<instance>"`
+   placeholder name, `no-units` and `0` are the three shapes a missed callback takes. `tests/run_wire_tests.py`
    reads every listed property and fails on any that does not return a
    value - keep it passing, then check the values yourself.
 3. Diff a new object of a type against the existing one of that type.
@@ -175,7 +200,7 @@ rather than against "it looked fine in the explorer":
    instance.
 4. Run the Wire Tests: `tests/life_safety_test.py` and `tests/fault_test.py`
    play the whole scenario (smoke, alarm to the workstation, silence,
-   acknowledge, reset, a detector fault) and the Failure Modes. If you changed
+   acknowledge, reset, a detector fault) and each way it fails. If you changed
    a rule, change its test, and check the test fails without your change
    (mutation-verify it - `tests/README.md`).
 5. WriteProperty a commandable output's `Present_Value` at a priority,
@@ -191,9 +216,8 @@ rather than against "it looked fine in the explorer":
 ### Keeping the PICS honest
 
 `docs/PICS.md` is partly generated. `docs/objects.json` describes each object
-and who serves which property; the series tool regenerates the object tables
-from it plus the CAS BACnet Stack's property profiles (a reference the series
-tool vendors):
+and who serves which property; a tool in the example-series repository
+regenerates the object tables from it and the stack's own property data:
 
 ```bash
 python tools/gen-objects-properties.py BACnetProfileExample-B-LSC-CPP            # rewrite
@@ -218,8 +242,9 @@ exists in the source).
 
 | Symptom | Cause / fix |
 |---------|-------------|
-| ReadProperty of Amber's/Azure's `Object_Name`, `Present_Value`, or almost anything but `Object_Identifier`/`Object_Type` returns `Error(...): object: unknown-object` | You are on a stack older than `6.x` @ `64b2cfac5`. Up to `abd4cee1` the stack answered this for every Life Safety Point/Zone property (fixed by stack #2187). Move the Stack Pin forward. |
-| The example stops at start-up with `Error: Failed to enable the LifeSafetyOperation (AE-LS-B) ...` | The stack was built without `STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION`. A SOURCE build gets it from `CMakeLists.txt`; a STATIC/DLL library must be rebuilt with it - README "Build". |
+| ReadProperty of Amber's/Azure's `Object_Name`, `Present_Value`, or almost anything but `Object_Identifier`/`Object_Type` returns `Error(...): object: unknown-object` | Your stack is older than this example needs. Update the stack submodule to the version README "Versions" names. |
+| The example stops at start-up with `Error: Failed to enable the LifeSafetyOperation (AE-LS-B) ...` | The stack was built without `STACK_OPTION_DM_LSO_LIFE_SAFETY_OPERATION`. The stack's default build, the `STACK_OPTION_PROFILE_B_LSC` preset and `CMakeLists.txt` all define it; a STATIC/DLL library must be built with one of them - README "Build". |
+| The example stops at start-up with `Error: Failed to enable the ReinitializeDevice (DM-RD-B, beyond B-LSC) ...` (or a TimeSynchronization line) | The stack was built with the `STACK_OPTION_PROFILE_B_LSC` preset, which leaves out the services this example offers beyond B-LSC. Add `STACK_OPTION_DM_RD_REINITIALIZE_DEVICE` and `STACK_OPTION_TIME_SYNCHRONIZATION`, or delete those services from `EnableServices()` - README "Build". |
 | No alarm reaches the workstation | It has not announced itself: Notification Class 1 names it by device instance (389107), and the stack can only send to an instance it has bound. Read the Device's `Device_Address_Binding`; make the workstation send an I-Am (or answer the stack's Who-Is). |
 | A RESET gets `Error(object, invalid-operation-in-this-state)` | By design: the detector still sees smoke, or nothing is latched. Clear the smoke first (`detector quiet`). |
 | On start-up the app prints a wall of red `Error:` lines but the device works | **Expected - this is not your bug.** Two benign sources, both from the stack's own debug logging: (1) the device receives its **own** broadcast I-Am and logs a decode cascade - any BACnet/IP device that listens for broadcasts hears itself; (2) a one-time *"UUID has not been set. A UUID must be set for the BACnetSC device to start."* - the stack starts a BACnet/SC datalink these IP-only examples never configure. |

@@ -73,7 +73,7 @@ bool Start(const char* portVariable, CommandHandler handler) {
     fcntl(g_controlSocket, F_SETFL, fcntl(g_controlSocket, F_GETFL, 0) | O_NONBLOCK);
 #endif
     g_handler = handler;
-    printf("SIMULATION: test control channel listening on 127.0.0.1:%ld (%s).\n", port, portVariable);
+    printf("Simulation: test control channel listening on 127.0.0.1:%ld (%s).\n", port, portVariable);
     return true;
 }
 
