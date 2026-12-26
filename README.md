@@ -19,7 +19,7 @@ sends it, confirmed, to an operator workstation, and lets the operator
 
 > **Versions:** this document describes **example v1.4.0**, built and
 > verified against the **CAS BACnet Stack** (`submodules/cas-bacnet-stack` @
-> `343774c8d`, reporting **6.3.0**), at **Protocol_Revision 30**, with the
+> `1cafa459b`, reporting **6.4.0**), at **Protocol_Revision 30**, with the
 > vendored `common/` helper at **v3.7.0** and `wiretest/` at **v0.7.0**.
 > Running the example prints the first three - if what it prints disagrees
 > with this line, trust the program and check `CHANGELOG.md`.
@@ -34,7 +34,7 @@ sends it, confirmed, to an operator workstation, and lets the operator
 >   again), so this example holds Amber's and Azure's state itself and `Mode` is
 >   accepted without an `Accepted_Modes` check.
 >
-> Both are still open at stack 6.3.0. The 6.1.2 life-safety fixes (RESET_ALARM
+> Both are still open at stack 6.4.0. The 6.1.2 life-safety fixes (RESET_ALARM
 > clears a latched point; a zone reports its members in alarm or fault) are in
 > the stack's own Life Safety Point/Zone handling, which this example does not
 > use: it keeps its own latch and zone roll-up (`main.cpp` section 2), so they
@@ -325,7 +325,7 @@ Expected output (captured from a real build, here with `--port 48065`):
 
 ```
 BACnet B-LSC (Life Safety Controller) Example - C++ v1.4.0
-CAS BACnet Stack version: 6.3.0.0
+CAS BACnet Stack version: 6.4.0.0
 Common helper (common/) version: 3.7.0
 FYI: Listening for BACnet/IP on UDP port 48065 (Network Port 1).
 TX 21 bytes to 192.168.3.255:48065 (broadcast) (Network Port 1) - Unconfirmed: I-Am
